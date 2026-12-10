@@ -2,6 +2,7 @@
 
 > 调研日期：2026-11-17，上游版本 v0.5.3。
 > 上游仓库：https://github.com/RoutineMiku/apkstart ｜ Gitee：https://gitee.com/daily-miku/apkstart
+> 本文是立项当时的调研记录，正文保留原貌。各模块的最终落地情况见 [§7 落地对照](#7-落地对照2026-12-10-校订)。
 
 ## 1. 上游定位
 
@@ -65,3 +66,22 @@ Windows 上的安卓应用运行器：双击 .apk 即安装，应用以独立窗
 1. 分发小壳（Tauri 2 目标 ~20MB）+ 首启按需下载运行时整包；上游 updater 的「双源测速 + 分块并行 + 断点续传」逻辑值得抄思路
 2. 检测本机 Android Studio SDK（`~/Library/Android/sdk`），有则直接复用 emulator / platform-tools / system-images，零额外下载
 3. 运行时目录独立于程序目录，更新不丢已装应用与快照（对齐上游做法）
+
+## 7. 落地对照（2026-12-10 校订）
+
+正文 §3 至 §6 是调研时定的处置。下表逐条对照最终实现。
+
+| 调研时的处置 | 最终落地 |
+|---|---|
+| core/zip.js、axml.js、arsc.js、apk.js 原样复用 | 已移植到 `ui/core/`。另加 `pkgname.js` 与 buf / inflate / apksys 三个基建文件 |
+| core/adb.js 复用 | 未移植。adb 调用在 Rust 的 `engine.rs` |
+| core/store.js 复用 | 未移植。应用清单在 `apps.rs`（`apps.json`），设置在 `settings.rs`（`settings.json`） |
+| core/sharer.js 复用 | 未移植。Rust `sharer.rs` 重写，沿用上游的双 mtime 增量语义 |
+| core/installer.js 小改 | 未移植。安装核心在 `apps.rs` 的 `install_core`。ICNS 转换在 `launcher.rs`，用 `sips` 与 `iconutil` |
+| core/png.js 原样复用 | 未移植。APK 里的图标字节直接落盘（`apps.rs` 的 `save_icon`），不自绘图标 |
+| `/data` 建盘「同样要做」 | 没做。emulator 首启用镜像自带的 `userdata.img` 生成数据盘 |
+| 镜像「取 API 34」 | 实际取 android-35（API 35）r08。android-34 的 arm64-v8a 镜像在官方仓库没有发布记录 |
+| Intel Mac 走 x86_64 镜像 | 没做。只支持 Apple Silicon |
+| 检测并复用本机 Android Studio SDK | 没做。运行时固定下载到自有目录 |
+| 抄上游 updater 的「双源测速 + 分块并行 + 断点续传」 | 落了分块并行与断点续传（`dl.rs`）。没做测速，单源 `dl.google.com` |
+| 分发小壳约 20MB | DMG 实际约 13.7 MB |
