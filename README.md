@@ -19,7 +19,7 @@
 | 系统集成 | 托盘常驻、开机自启、空闲自动关机、GPU 渲染模式与内存设置 |
 | 自动化入口 | 深链接 `apkstart://launch/<包名>`、启动参数 `--launch <包名>`、MCP 服务端 |
 
-右键菜单包含：打开应用、创建桌面快捷方式、固定到顶部、打开 APK 所在位置、清除应用数据、卸载。
+右键菜单包含：打开应用、关闭应用、创建桌面快捷方式、固定到顶部、打开 APK 所在位置、清除应用数据、卸载。
 
 ## 系统要求
 
@@ -37,13 +37,13 @@
 3. 启动后主窗口显示「安卓运行时未部署」引导卡，点「准备运行时」开始下载。下载支持断点续传。
 
 > [!IMPORTANT]
-> v0.1.0 的安装包没有做代码签名，首次打开会被 Gatekeeper 判为「已损坏，无法打开」，看不到上面的验证弹窗。在终端执行下面的命令解除隔离，之后可以正常打开：
+> v0.1.0 的安装包没有做代码签名，首次打开会被 Gatekeeper 判为「已损坏，无法打开」，看不到上面的验证弹窗。v0.1.1 起已修复，重新下载最新版即可。仍要用 v0.1.0 的话，在终端执行下面的命令解除隔离，之后可以正常打开：
 >
 > ```bash
 > xattr -dr com.apple.quarantine /Applications/apkstart-mac.app
 > ```
 >
-> 根因与修复进度见 [#1](https://github.com/PNGTRID/apkstart-mac/issues/1)。
+> 根因见 [#1](https://github.com/PNGTRID/apkstart-mac/issues/1)。
 
 ## 快速开始
 
@@ -148,7 +148,7 @@ flowchart LR
 
 - **仅支持单文件 APK**。`.xapk`、`.apks` 拆分包会被识别，但安装时报错。
 - **所有应用共用一个投屏窗口**。同一时间显示一个前台应用。
-- **引擎停止后需重启应用才能再次开机**。手动「停止引擎」、空闲自动关机或模拟器异常退出之后，单击应用卡片不会自动开机。
+- **只有经界面安装的应用带图标**。拖入、选文件、在 Finder 双击安装的应用在网格里显示图标。经 MCP 或 `adb` 安装的应用没有图标，只显示首字母。
 - **仅含 x86 原生库的应用不支持**。安装前直接拦截并提示。
 - **本地快照不落盘**。emulator 37.2 在 headless 模式下不保存本地 quickboot 快照，启动依赖镜像自带的快照。
 - **模拟器高负载下偶发崩溃（SIGABRT）**。emulator 内置 gRPC 库在停机竞态中 `bad_function_call` 自杀，崩溃报告在 `~/Library/Logs/DiagnosticReports/qemu-system-*.ips`。这是模拟器内部竞态，宿主层无法根治。停机一律走「停止引擎」或托盘「退出」。崩溃频发时，在设置窗口把 GPU 渲染模式切到「强制软件渲染」排查。
@@ -231,7 +231,7 @@ docs/                调研、架构、MCP 设计、路线图
 4. 分发走 **轻量壳 + 首启按需下载运行时**。（复用本机 Android Studio SDK 一项未实现，运行时固定下载到自有目录。）
 5. MCP 用 **rmcp** + Streamable HTTP + 仅监听 127.0.0.1 + token 鉴权。权限**默认 B 级全开**，含输入控制；设置可降级 A 级，仅管理操作。
 6. Apple Silicon 用 **arm64-v8a** 的 Google Play 镜像。x86-only 应用明确不支持，给中文说明。
-7. 分发走 **GitHub Release + ad-hoc 签名 DMG**。无 Apple Developer 账号，不做公证，Gatekeeper 首次打开需手动放行。（v0.1.0 漏配签名，见 [#1](https://github.com/PNGTRID/apkstart-mac/issues/1)。）Tauri updater 推迟到有账号后再启。
+7. 分发走 **GitHub Release + ad-hoc 签名 DMG**。无 Apple Developer 账号，不做公证，Gatekeeper 首次打开需手动放行。（v0.1.0 漏配签名，v0.1.1 起生效，见 [#1](https://github.com/PNGTRID/apkstart-mac/issues/1)。）Tauri updater 推迟到有账号后再启。
 8. 主窗口定位为**应用启动器**，对齐上游。
 9. 每个窗口一份 HTML 模板：启动器、设置、投屏三份模板各自独立，不用 CSS 隐藏清单裁剪共用模板。
 

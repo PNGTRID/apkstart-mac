@@ -36,6 +36,9 @@
 | `settings-main` | settings.html，加载 settings.js | 托盘菜单或 main.js |
 | `screen-main` | screen.html，加载 screen.js | main.js |
 
+- 窗口间事件 `screen-restart`：main.js 的 openScreenWindow() 聚焦已存在的投屏窗口时发出。screen.js 收到后，若没有进行中的会话就重建一路。引擎停机或崩溃后没关的投屏窗口靠它恢复画面。
+- 取已存在的窗口用 `WebviewWindow.getByLabel(label)`，不存在返回 null。打包进应用的 API 没有 `fromLabel`，调用它会抛 TypeError，界面无任何提示。
+
 - 调用的 Rust 命令与监听的事件，见 [src-tauri/AGENTS.md](../src-tauri/AGENTS.md)。
 
 ## 约定

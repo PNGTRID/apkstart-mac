@@ -2,8 +2,10 @@
  * [WHY]: M7 启动器：已装应用网格渲染/搜索/右键菜单/toast/欢迎弹窗，对齐上游
  *        启动器体验；数据源 apps.json（Rust apps.rs 唯一数据层，排序在 Rust）。
  * [INPUT]: app_list/app_record_launch/app_set_pinned/app_uninstall/app_clear_data/
- *          app_shortcut/app_reveal_apk 命令；settings_get/settings_set（欢迎弹窗开关）。
- * [OUTPUT]: initLauncher({ onLaunch }) —— main.js 注入启动回调（引擎点火/投屏联动）；
+ *          app_stop/app_shortcut/app_reveal_apk 命令；settings_get/settings_set
+ *          （欢迎弹窗开关）。
+ * [OUTPUT]: initLauncher({ onLaunch, onPick, onOpenSettings }) —— main.js 注入启动
+ *           回调（引擎点火/投屏联动）、选文件回调与打开设置回调；
  *           返回 { refresh, setFilter, updateStats } 供 main.js 安装后刷新与状态栏计数；
  *           toast() 支持 progress/sticky 并返回句柄（install-progress 安装流消费）。
  * [BOUND]: running 只认前台 resumed（Rust 层判定，15s 轮询节奏）；安装中状态由
@@ -115,6 +117,7 @@ function relTime(ms) {
 let allApps = [];
 let filter = '';
 let onLaunchCb = null;
+let onOpenSettingsCb = null;
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
@@ -219,6 +222,8 @@ async function maybeShowWelcome() {
     if (s.welcomeDisabled) return;
     if (s.welcomeLastDate === todayStr()) return;
 
+    // 网格数据到位再读数量：initLauncher 里的 refresh() 是异步的，不等它恒为 0
+    await refresh();
     const h = new Date().getHours();
     document.getElementById('welcome-hi').textContent = `${greetingOf(h)}，欢迎回来`;
     const n = allApps.length;
@@ -247,14 +252,20 @@ async function maybeShowWelcome() {
       }
     };
     document.getElementById('welcome-ok').addEventListener('click', close, { once: true });
-    document.getElementById('welcome-settings').addEventListener('click', () => { mask.hidden = true; });
+    // 「打开设置」走同一条收尾路径再开设置窗（上游同款 close(); openSettings()）：
+    // 只藏遮罩不记日期的话，同一天每次启动都会再弹
+    document.getElementById('welcome-settings').addEventListener('click', () => {
+      close();
+      onOpenSettingsCb?.();
+    }, { once: true });
   } catch (_) { /* 设置读不到就不弹，不打扰 */ }
 }
 
 /* ===== 对外入口 ===== */
 
-export function initLauncher({ onLaunch, onPick }) {
+export function initLauncher({ onLaunch, onPick, onOpenSettings }) {
   onLaunchCb = onLaunch;
+  onOpenSettingsCb = onOpenSettings;
   const grid = document.getElementById('grid');
   const search = document.getElementById('search');
   const tauri = window.__TAURI__.core;

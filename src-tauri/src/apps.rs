@@ -5,9 +5,10 @@
  *          serde_json；tauri::AppHandle（install-progress 事件，UI 进度 toast 用，
  *          MCP 调用传 None）；上游 store.js 的 upsert 保用户态语义（pinned/
  *          launchCount/lastLaunchAt 安装重装不丢）。
- * [OUTPUT]: AppEntry（serde  camelCase，前端网格直接消费）；load/save/upsert/
- *           remove/list_sorted/running_set/record_launch/set_pinned/install_core
- *           （push+pm install 拆分，带百分比事件与中文错误翻译）供命令层与 mcp 消费。
+ * [OUTPUT]: AppEntry（serde  camelCase，前端网格直接消费；resolve_icon_path 给
+ *           app_list 填图标绝对路径）；load/save/upsert/remove/list_sorted/
+ *           running_set/record_launch/set_pinned/install_core（push+pm install
+ *           拆分，带百分比事件与中文错误翻译）供命令层与 mcp 消费。
  * [BOUND]: 不备份 APK（磁盘考量，sourcePath 记原路径）；apps.json 读写不做内存
  *          缓存（文件小、调频低，读盘即真相，避免多窗口状态漂移）；dumpsys 只认
  *          前台 resumed（上游同语义），设备离线返回空集；路径安全：iconFile 文件名
@@ -82,6 +83,21 @@ pub struct AppEntry {
     /// 图标绝对路径：app_list 命令现填（前端 convertFileSrc 用），不落盘
     #[serde(default)]
     pub icon_abs_path: String,
+}
+
+impl AppEntry {
+    /// 图标绝对路径，app_list 现填。icon_file 为空或文件已不在都返回空串——
+    /// 前端据空串回退首字母占位，不会出现裂图
+    pub fn resolve_icon_path(&self) -> String {
+        if self.icon_file.is_empty() {
+            return String::new();
+        }
+        let path = layout::data_dir().join(&self.icon_file);
+        if !path.is_file() {
+            return String::new();
+        }
+        path.to_string_lossy().into_owned()
+    }
 }
 
 fn now_ms() -> u64 {

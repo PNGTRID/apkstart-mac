@@ -100,6 +100,8 @@
 - 投屏窗口记住上次的尺寸，存在 localStorage 的 `screen-win-size` 键。
 - 关闭投屏窗口时先停止投屏会话，模拟器继续运行。
 - WebSocket 断开后自动重连，最多 5 次，间隔依次是 2、4、6、8、10 秒。
+- 模拟器停机或崩溃时视频流结束。Rust 回收这一路会话并关闭 WebSocket，投屏窗口因此进入自动重连。设备不在时重连失败，窗口显示「模拟器未运行」的提示。
+- 主窗口聚焦已打开的投屏窗口时发 `screen-restart` 事件。投屏窗口没有进行中的会话就重建一路。停机后重新开机，旧投屏窗口靠它恢复画面。
 
 ## 4. Mac 原生体验
 
@@ -174,8 +176,8 @@ emulator 以 `-no-window -no-boot-anim -snapshot apkstart` 启动。emulator 37.
 - **渠道**：GitHub Release。推送 `v*` tag 触发 `.github/workflows/release.yml`，tauri-action 打包并上传。
 - **持续集成**：`.github/workflows/ci.yml` 在 macOS 上跑 clippy 与 build。
 - **平台**：只发 aarch64 产物。`minimumSystemVersion` 是 13.3。
-- **签名现状**：没有 Apple Developer 账号，不走 Developer ID 签名与公证。`tauri.conf.json` 没有配置 `bundle.macOS.signingIdentity`，tauri-bundler 因此跳过签名。v0.1.0 的 `.app` 只有链接器自动打上的裸签名（`flags=adhoc,linker-signed`，`Sealed Resources=none`）。这种包带隔离标记打开时被 Gatekeeper 判为「已损坏」。
-- **修复方案**（待拍板，跟踪于 [#1](https://github.com/PNGTRID/apkstart-mac/issues/1)）：在 `tauri.conf.json` 的 `bundle.macOS` 下加 `"signingIdentity": "-"`。`-` 是 Tauri 为无证书场景提供的 ad-hoc 签名身份。本地验证结果：`codesign --verify --deep --strict` 通过，产物带 hardened runtime 标志并能正常启动。签名后的包仍需用户在「系统设置 → 隐私与安全性」里点「仍要打开」。
+- **签名**：没有 Apple Developer 账号，不走 Developer ID 签名与公证。`tauri.conf.json` 的 `bundle.macOS.signingIdentity` 设为 `"-"`，tauri-bundler 以 ad-hoc 身份签名，产物带 hardened runtime。ad-hoc 签名的包首次打开仍需用户在「系统设置 → 隐私与安全性」里点「仍要打开」。
+- **签名验收**：`codesign --verify --deep --strict <app>` 通过，且 `codesign -dvv <app>` 的 `flags` 不含 `linker-signed`。`signingIdentity` 不能删：不配该字段时 tauri-bundler 静默跳过签名，构建照样成功，包只有链接器自动打上的裸签名（`flags=adhoc,linker-signed`），带隔离标记打开时被 Gatekeeper 判为「已损坏」。v0.1.0 因此中招（[#1](https://github.com/PNGTRID/apkstart-mac/issues/1)），v0.1.1 起修复。
 - **更新**：Tauri updater 推迟。ad-hoc 签名下不可用，待有 Apple Developer 账号后再启用。
 
 ## 7. 明确不做

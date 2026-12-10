@@ -14,7 +14,7 @@
 | src/doctor.rs | 环境探测：磁盘、HVF、网络、三个运行时组件。输出中文结论行 |
 | src/dl.rs | 运行时下载器：4 分块并行、断点续传、SHA-1 校验、ditto 解压 |
 | src/engine.rs | 引擎：手写 AVD、emulator 进程托管（跟踪 qemu 真身）、adb 原语、停机 |
-| src/scrcpy.rs | 投屏桥：scrcpy-server 托管、WS 帧推送、control 注入编码、剪贴板双向同步 |
+| src/scrcpy.rs | 投屏桥：scrcpy-server 托管、WS 帧推送、control 注入编码、剪贴板双向同步、失效会话回收 |
 | src/ws.rs | 最小 WebSocket 服务端：单客户端、本机、无压缩、无心跳 |
 | src/settings.rs | 统一设置：GPU、内存、空闲关机、共享目录、MCP 权限、欢迎弹窗。settings.json 持久化 |
 | src/apps.rs | 启动器数据层：apps.json 读写、排序、前台运行标记、设备清单补录、安装核心、图标落盘 |
@@ -40,7 +40,7 @@
 - 包装器命令：launcher_launch 被 main.js 消费。launcher_generate_wrapper 没有界面消费方，界面经 app_shortcut 间接调用。
 - MCP 命令：mcp_info、mcp_copy_token 被 settings.js 消费。mcp_set_level 没有界面消费方，界面经 settings_set 改权限级别。
 - 设置命令 settings_get / settings_set：被 launcher.js、settings.js 消费。
-- 启动器命令，被 launcher.js、main.js 消费：app_install / app_list / app_uninstall / app_clear_data / app_set_pinned / app_record_launch / app_shortcut / app_reveal_apk。事件 `install-progress` 载荷为 `path`、`phase`、`percent`。事件 `launch-request` 载荷为包名，只发给 `main` 窗口。
+- 启动器命令，被 launcher.js、main.js 消费：app_install / app_list / app_uninstall / app_clear_data / app_stop / app_set_pinned / app_record_launch / app_shortcut / app_reveal_apk。事件 `install-progress` 载荷为 `path`、`phase`、`percent`。事件 `launch-request` 载荷为包名，只发给 `main` 窗口。
 - MCP 服务端：`127.0.0.1:7715` 单端点 `/mcp`，Bearer token 取自 `data_dir/mcp-token`，审计日志写 `logs_dir/mcp-audit.jsonl`。工具清单见 [docs/03 §2](../docs/03-mcp-design.md#2-工具清单16-个)。
 - CLI：`cargo run --bin m2ctl -- <子命令>`。
 
@@ -63,6 +63,9 @@
 - 引擎进程跟踪 qemu 真身。emulator 启动器外壳会退出，跟踪外壳没用。
 - 停机走 `adb emu kill`，保证 userdata 完整落盘。禁止对 qemu 发 SIGTERM 或 SIGINT。
 - fs 桥只读。写入不经 fs 桥，apps.rs 与 settings.rs 直接落盘。
+- 应用图标经 asset 协议加载，路径写死两处：`apps.rs` 的 `icon_file`（相对 data_dir）由 `app_list` 填成 `icon_abs_path`，`tauri.conf.json` 的 `assetProtocol.scope` 按 `$HOME/Library/Application Support/apkstart-mac/icons/*` 放行。scope 与 `layout::data_dir()` 是同一目录的字面镜像，改一处必须同步另一处。`$APPDATA` 解析到 identifier 目录 `com.apkstart.mac`，不是数据目录，别用它。
 - MCP 工具调用走带超时的 `engine::adb_raw` 或 `engine::adb_bytes`。`engine::adb` 没有超时，只限内部轮询使用。
+- 投屏会话失效（视频流结束，即模拟器停机、崩溃或 server 退出）由视频泵自动回收并断开 webview 连接，会话表不留死会话。因此 `scrcpy::start` 只收 `&Arc<ScrcpyState>`，新调用点必须持共享句柄。
+- 前端调 `win.close()` 需要 `core:window:allow-close`，`core:default` 不含它，漏配时窗口静默关不掉。`onCloseRequested` 内部走的 `destroy` 另有 `core:window:allow-destroy` 放行。
 - settings.rs 与 mcp 模块互相依赖：settings.rs 引用 `mcp::PermLevel`，mcp 引用 `SettingsState`。新增设置项时注意这一点。
 - 依赖变更先征得用户同意。已登记：tauri 2（tray-icon、protocol-asset）、tauri-plugin-deep-link、tauri-plugin-autostart、tauri-plugin-dialog、serde、serde_json、tokio、reqwest、tracing、tracing-subscriber、rmcp 3.11、axum 0.8。构建依赖 tauri-build 2。

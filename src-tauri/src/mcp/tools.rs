@@ -15,6 +15,7 @@
  * [PROTOCOL]: 工具增删/参数变更须同步 docs/03 §2、mod.rs B_TOOLS、
  *             src-tauri/AGENTS.md；描述文案是 agent 的唯一使用说明，改必审。
  */
+use std::sync::Arc;
 use std::time::Duration;
 
 use rmcp::handler::server::wrapper::Parameters;
@@ -32,8 +33,9 @@ use crate::scrcpy::{self, ScrcpyState};
 
 /* ===== B 级输入的 scrcpy control 快路径 ===== */
 
-/// MCP 自持会话兜底：无会话则拉起，返回 video 尺寸（构造 touch 帧的 w/h）
-async fn ensure_mcp_screen(scrcpy: &ScrcpyState) -> Result<(u32, u32), AppError> {
+/// MCP 自持会话兜底：无会话则拉起，返回 video 尺寸（构造 touch 帧的 w/h）。
+/// 持共享句柄是 scrcpy::start 的要求（视频泵回收失效会话要用）
+async fn ensure_mcp_screen(scrcpy: &Arc<ScrcpyState>) -> Result<(u32, u32), AppError> {
     if let Some(info) = scrcpy::session_info(scrcpy, MCP_LABEL) {
         return Ok((info.width, info.height));
     }
@@ -58,7 +60,7 @@ async fn inject_via_scrcpy(
 }
 
 /// tap = down+up 两帧；间隔 10ms 给 InputManager 分发窗口（上游客户端同构）
-async fn tap_via_scrcpy(scrcpy: &ScrcpyState, x: u32, y: u32) -> Result<(), AppError> {
+async fn tap_via_scrcpy(scrcpy: &Arc<ScrcpyState>, x: u32, y: u32) -> Result<(), AppError> {
     let (w, h) = ensure_mcp_screen(scrcpy).await?;
     let msgs = vec![
         serde_json::json!({"t": "touch", "action": 0, "x": x, "y": y}),
@@ -69,7 +71,7 @@ async fn tap_via_scrcpy(scrcpy: &ScrcpyState, x: u32, y: u32) -> Result<(), AppE
 
 /// swipe = down + 线性插值 move + up，步距 ~16ms 对齐 60fps 触摸采样
 async fn swipe_via_scrcpy(
-    scrcpy: &ScrcpyState,
+    scrcpy: &Arc<ScrcpyState>,
     x1: u32,
     y1: u32,
     x2: u32,
@@ -99,7 +101,7 @@ async fn swipe_via_scrcpy(
     Ok(())
 }
 
-async fn key_via_scrcpy(scrcpy: &ScrcpyState, keycode: i32) -> Result<(), AppError> {
+async fn key_via_scrcpy(scrcpy: &Arc<ScrcpyState>, keycode: i32) -> Result<(), AppError> {
     let (w, h) = ensure_mcp_screen(scrcpy).await?;
     let msgs = vec![
         serde_json::json!({"t": "key", "action": 0, "code": keycode}),

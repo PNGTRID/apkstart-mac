@@ -4,7 +4,8 @@
  *          M5 挂 mcp（服务端常驻 + UI 卡片命令）。
  * [OUTPUT]: run() 供 main.rs 调用；命令面 = apksys_*（fs 桥）+ doctor_probe +
  *           engine_*（准备/启停/状态/日志尾）+ scrcpy_* + launcher_* +
- *           mcp_*（信息/token/级别）。
+ *           mcp_*（信息/token/级别）+ app_*（启动器：装/列/关/卸/清数据/置顶/
+ *           打点/快捷方式/定位）+ settings_*。
  * [BOUND]: 不做 APK 语义解析（解析器在 webview 上下文）；组装逻辑之外无业务。
  * [PROTOCOL]: 新增挂载模块时更新此头部与 src-tauri/AGENTS.md 成员清单。
  */
@@ -279,6 +280,7 @@ async fn app_list() -> Result<Vec<apps::AppEntry>, String> {
     let running = apps::running_set().await;
     for a in list.iter_mut() {
         a.running = running.contains(&a.package);
+        a.icon_abs_path = a.resolve_icon_path();
     }
     Ok(list)
 }
@@ -307,6 +309,21 @@ async fn app_clear_data(package: String) -> Result<(), String> {
     )
     .await
     .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 网格右键「关闭应用」：force-stop，尽力而为（上游同语义）——引擎没开机时
+/// 应用本就不在运行，不向用户报错
+#[tauri::command]
+async fn app_stop(package: String) -> Result<(), String> {
+    if let Err(e) = engine::adb_raw(
+        &["shell", "am", "force-stop", &package],
+        std::time::Duration::from_secs(15),
+    )
+    .await
+    {
+        tracing::debug!(package, error = %e, "force-stop 未执行");
+    }
     Ok(())
 }
 
@@ -482,6 +499,7 @@ pub fn run() -> Result<(), tauri::Error> {
             app_list,
             app_uninstall,
             app_clear_data,
+            app_stop,
             app_set_pinned,
             app_record_launch,
             app_shortcut,

@@ -5,7 +5,8 @@
  * [OUTPUT]: data_dir()/runtime_dir()/avd_home()/logs_dir() 被 doctor/engine/
  *           dl 消费；组件坐标常量被 dl/engine 消费。
  * [BOUND]: 只管路径与组件坐标；不创建目录（各模块自行 ensure）。
- * [PROTOCOL]: 数据目录结构变化时同步 docs/02 §5 与 AGENTS.md §3。
+ * [PROTOCOL]: 数据目录结构变化时同步 docs/02 §5 与 AGENTS.md §3；图标目录被
+ *             tauri.conf.json 的 assetProtocol.scope 按路径字面镜像，改这里必须同步改它。
  */
 use std::path::PathBuf;
 

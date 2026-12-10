@@ -7,6 +7,8 @@
  *           ScrcpyInfo 给前端连 ws://127.0.0.1:{ws_port}；inject_text/has_session
  *           供 MCP type_text 与 screen.js 文本输入共用；
  *           mac_get_clipboard 供 scrcpy_paste 读本机剪贴板。
+ *           视频流结束时自动回收失效会话并断开 webview 连接：模拟器停机或
+ *           崩溃后会话表里不留死会话，webview 靠 onclose 得知并重连。
  * [BOUND]: 协议按 v2.4 实测锚定——video 握手 64B 设备名 + 4B ASCII codec +
  *          u32 w/h；帧 = [u64 pts][u32 len][AnnexB]；control 消息布局取自
  *          v2.4 ControlMessageReader（TOUCH 31B / SCROLL 20B / KEYCODE 13B /
@@ -461,7 +463,7 @@ async fn wait_device_online(timeout: Duration) -> Result<(), AppError> {
         }
         if !has_entry {
             return Err(AppError::Engine(
-                "模拟器未运行：请先在主窗口点「启动安卓」，就绪后再投屏".into(),
+                "模拟器未运行：在主窗口单击应用卡片开机，开机后投屏自动恢复".into(),
             ));
         }
         if began.elapsed() > timeout {
@@ -473,7 +475,9 @@ async fn wait_device_online(timeout: Duration) -> Result<(), AppError> {
     }
 }
 
-pub async fn start(state: &ScrcpyState, label: &str) -> Result<ScrcpyInfo, AppError> {
+/// 拉起一路投屏会话。调用方必须给出状态的共享句柄：视频泵在流结束时要靠它
+/// 回收这一路失效会话（见 reap_dead）。设备就绪门控见 wait_device_online。
+pub async fn start(state: &Arc<ScrcpyState>, label: &str) -> Result<ScrcpyInfo, AppError> {
     let mut guard = state.inner.lock().await;
     if guard.contains_key(label) {
         return Err(AppError::Engine(format!("投屏已在运行: {label}")));
@@ -562,13 +566,15 @@ pub async fn start(state: &ScrcpyState, label: &str) -> Result<ScrcpyInfo, AppEr
     let ws_writer: Arc<Mutex<Option<WsConn<tokio::io::WriteHalf<tokio::net::TcpStream>>>>> =
         Arc::new(Mutex::new(None));
 
-    // WS 接受循环：第一个客户端是 webview；握手后发 meta，再循环收输入文本
+    // WS 接受循环：第一个客户端是 webview；握手后发 meta，再循环收输入文本。
+    // 收指令期间同时盯着停机信号：会话被停或失效回收时要主动断开客户端——
+    // 读写半是 tokio::io::split 共享的，只丢写半关不掉连接，webview 也就等不到 onclose
     let control = Arc::clone(&session.control);
     let mut stop_rx = session.stop_tx.subscribe();
     let writer_for_accept = Arc::clone(&ws_writer);
     let meta_json = serde_json::json!({"codec": codec, "width": width, "height": height}).to_string();
     tokio::spawn(async move {
-        loop {
+        'clients: loop {
             tokio::select! {
                 _ = stop_rx.changed() => break,
                 acc = ws_listener.accept() => {
@@ -586,42 +592,57 @@ pub async fn start(state: &ScrcpyState, label: &str) -> Result<ScrcpyInfo, AppEr
                     }
                     tracing::info!(ws_port, "投屏客户端已接入");
                     *writer_for_accept.lock().await = Some(write_ws);
-                    while let Some(text) = read_ws.read_text().await {
-                        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
-                        if let Some(bytes) = build_control(&v) {
-                            let mut c = control.lock().await;
-                            match c.write_all(&bytes).await {
-                                Ok(()) => tracing::debug!(t = v.get("t").and_then(|x| x.as_str()).unwrap_or("?"), bytes = bytes.len(), "control 已下发"),
-                                Err(e) => tracing::warn!("control 写入失败: {e}"),
+                    loop {
+                        tokio::select! {
+                            _ = stop_rx.changed() => {
+                                *writer_for_accept.lock().await = None;
+                                break 'clients;
+                            }
+                            text = read_ws.read_text() => {
+                                let Some(text) = text else { break };
+                                let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+                                if let Some(bytes) = build_control(&v) {
+                                    let mut c = control.lock().await;
+                                    match c.write_all(&bytes).await {
+                                        Ok(()) => tracing::debug!(t = v.get("t").and_then(|x| x.as_str()).unwrap_or("?"), bytes = bytes.len(), "control 已下发"),
+                                        Err(e) => tracing::warn!("control 写入失败: {e}"),
+                                    }
+                                }
                             }
                         }
                     }
                     *writer_for_accept.lock().await = None;
                     tracing::info!("投屏客户端断开，等待下一个客户端");
                     // 不 break：继续接受新客户端（webview 刷新后会重连）
-                    continue;
                 }
             }
         }
     });
 
     // video 泵：[u64 pts][u32 len][data] → WS binary（前缀 8B pts）；
-    // 客户端未接入或已断开时丢弃帧，不阻塞读设备流
+    // 客户端未接入或已断开时丢弃帧，不阻塞读设备流。
+    // 流结束 = 设备没了或 server 退出，这一路会话已失效，必须回收：留着死会话，
+    // webview 等不到断线不重连、重连也被「投屏已在运行」挡回，空闲看门狗与
+    // MCP 自持会话同样被它挡住（引擎停机/崩溃后旧投屏窗口停在最后一帧的根因）
     let mut v = video;
     let mut stop_rx_v = session.stop_tx.subscribe();
     let writer_for_pump = Arc::clone(&ws_writer);
+    let state_for_pump = Arc::clone(state);
+    let label_for_pump = label.to_string();
     tokio::spawn(async move {
         loop {
             tokio::select! {
                 _ = stop_rx_v.changed() => break,
                 res = read_frame(&mut v) => {
                     let Some((pts, data)) = res else {
-                        tracing::warn!("video 流结束/读帧失败，泵退出");
+                        reap_dead(&state_for_pump, &label_for_pump, ws_port).await;
                         break;
                     };
                     tracing::debug!(pts = %pts, len = data.len(), "读到帧");
                     if data.len() > 8 * 1024 * 1024 {
-                        break; // 异常帧长，协议错位，及时止损
+                        // 异常帧长，协议错位，及时止损；流已不可信，同样按失效回收让 webview 重连
+                        reap_dead(&state_for_pump, &label_for_pump, ws_port).await;
+                        break;
                     }
                     let mut guard = writer_for_pump.lock().await;
                     let Some(ws) = guard.as_mut() else {
@@ -676,13 +697,41 @@ pub async fn stop(state: &ScrcpyState, label: Option<&str>) -> Result<(), AppErr
         None => guard.keys().cloned().collect(),
     };
     for key in targets {
-        if let Some(mut session) = guard.remove(&key) {
-            let _ = session.stop_tx.send(true);
-            let _ = session.adb_shell.start_kill();
-            let _ = session.adb_shell.wait().await;
-            let _ = adb_args(&["reverse", "--remove", &session.reverse_spec]).await;
-            let _ = adb_args(&["shell", "rm", "-f", &session.device_jar]).await;
+        if let Some(session) = guard.remove(&key) {
+            teardown(session).await;
         }
     }
     Ok(())
+}
+
+/// 单路会话拆除：通知各任务退出、杀 server shell、清 reverse 规则与设备侧 jar。
+/// 幂等，任何一步失败都不阻断（设备已不在时后两步直接报错）。
+async fn teardown(mut session: Session) {
+    let _ = session.stop_tx.send(true);
+    let _ = session.adb_shell.start_kill();
+    let _ = session.adb_shell.wait().await;
+    let _ = adb_args(&["reverse", "--remove", &session.reverse_spec]).await;
+    let _ = adb_args(&["shell", "rm", "-f", &session.device_jar]).await;
+}
+
+/// 失效会话回收：视频流结束时由视频泵调用（模拟器停机/崩溃、server 退出）。
+/// 按 ws_port 认身份，只回收「还是这一路」的会话——用户主动停机后同一 label
+/// 可能已经起了新会话，旧泵晚到的一拍不能把新会话误杀。
+/// 拆除放在锁外：设备已断时 adb 清理可能等到超时，不能挡住并发的 start()。
+async fn reap_dead(state: &ScrcpyState, label: &str, ws_port: u16) {
+    let dead = {
+        let mut guard = state.inner.lock().await;
+        let is_same = guard
+            .get(label)
+            .map(|s| s.info.ws_port == ws_port)
+            .unwrap_or(false);
+        if !is_same {
+            return;
+        }
+        guard.remove(label)
+    };
+    if let Some(session) = dead {
+        tracing::warn!(label, "投屏视频流结束，会话已失效并回收");
+        teardown(session).await;
+    }
 }

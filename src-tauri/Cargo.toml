@@ -1,6 +1,6 @@
 [package]
 name = "apkstart-mac"
-version = "0.1.0"
+version = "0.1.1"
 description = "apkstart macOS 版：双击 APK 即装，应用以独立窗口运行"
 edition = "2021"
 # 双 bin（主程序 + m2ctl），tauri bundler 靠此字段认主二进制

@@ -1,5 +1,6 @@
 # 发布流水线：tag v* 触发，macOS 打包 DMG 上传 GitHub Release。
-# 无 Apple Developer 账号：产物为 ad-hoc 签名（tauri 默认），README 有 Gatekeeper 放行引导。
+# 无 Apple Developer 账号：产物为 ad-hoc 签名（靠 tauri.conf.json 的 signingIdentity: "-"，
+# 不配则打包器静默跳过签名），不做公证；README 有 Gatekeeper 放行引导。
 name: Release
 
 on:
@@ -30,13 +31,13 @@ jobs:
           releaseBody: |
             ## 下载与安装
 
-            下载下方 `.dmg`，拖入「应用程序」。首次打开遇 Gatekeeper 拦截（本应用暂无 Apple 公证），任选其一放行：
+            下载下方 `.dmg`，拖入「应用程序」。首次打开会被 Gatekeeper 拦截，因为应用没有 Apple 公证。按系统版本放行：
 
-            1. **右键打开**：右键 `apkstart-mac.app` → 「打开」→ 再点「打开」（只需一次）
-            2. **系统设置放行**：系统设置 → 隐私与安全性 → 「仍要打开」
-            3. **命令行**：`xattr -d com.apple.quarantine /Applications/apkstart-mac.app`
+            - **macOS 15 及以上**：先双击应用触发拦截，再打开「系统设置 → 隐私与安全性」，在「安全性」一栏点「仍要打开」。
+            - **macOS 13 / 14**：右键点击应用，选「打开」，在弹窗里再点「打开」。
+            - 也可以在终端解除隔离：`xattr -dr com.apple.quarantine /Applications/apkstart-mac.app`
 
-            首次启动按主界面引导下载安卓运行时（约 1.2GB，一次即可）。
+            首次启动按主界面引导下载安卓运行时（约 2.2 GB，一次即可）。
 
             ## 已知限制
 

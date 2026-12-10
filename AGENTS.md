@@ -67,7 +67,7 @@ M0-M8 里程碑已全部完成。新需求先登记到 docs/04-roadmap.md 的「
 ## 4. 部署与发布
 
 - 无 Apple Developer 账号（2026-11-18 拍板）：ad-hoc 签名 DMG，无公证，Gatekeeper 首启手动放行（README「下载与安装」有引导文案）
-- ⚠️ 签名未生效（[issue #1](https://github.com/PNGTRID/apkstart-mac/issues/1)，修复待拍板）：`tauri.conf.json` 没配 `bundle.macOS.signingIdentity`，tauri-bundler 静默跳过签名，v0.1.0 的包被 Gatekeeper 判为「已损坏」。修复是把该字段设为 `"-"`（ad-hoc），本地已验证；根因见 docs/02 §6
+- 签名：`tauri.conf.json` 的 `bundle.macOS.signingIdentity` 设为 `"-"`（ad-hoc），该字段不能删——不配时 tauri-bundler 静默跳过签名，包被 Gatekeeper 判为「已损坏」（v0.1.0 的 [issue #1](https://github.com/PNGTRID/apkstart-mac/issues/1)，v0.1.1 起修复）。验收看 `codesign -dvv` 的 flags 不含 `linker-signed`；根因见 docs/02 §6
 - 分发渠道：GitHub Release（tag `v*` 触发 `.github/workflows/release.yml`，tauri-action 自动打 DMG 上传）
 - 打包命令：`cargo tauri build`；产物在 `src-tauri/target/release/bundle/`；Cargo.toml 有双 bin，`default-run` 字段钉死主二进制
 - Tauri updater 推迟（ad-hoc 签名下不可用），待有账号再启

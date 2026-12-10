@@ -5,7 +5,9 @@
  *        F11 全屏 / 关窗停会话）。
  * [INPUT]: scrcpy_start(label) 返回的 ws_port；Rust 帧格式 [8B pts][AnnexB]
  *          （config 包 pts 最高位为 1，且永远是第一帧）；主窗口写入的
- *          localStorage 尺寸记忆（screen-win-size）。
+ *          localStorage 尺寸记忆（screen-win-size）；事件 `screen-restart`
+ *          （main.js 聚焦已存在的投屏窗口时发来，上一轮会话可能已随引擎停机
+ *          失效，据此重建会话）。
  * [OUTPUT]: 无对外接口；窗口关闭即停对应会话（label=main，M3 单投屏窗）。
  * [BOUND]: 键盘经隐形输入框（#kbd-capture）接管：本机输入法可正常组合中文
  *          （候选期按键归 IME），英文逐键、组合文本整串经 INJECT_TEXT 下发；
@@ -402,6 +404,14 @@ function initScreenWindow() {
     tauri.webviewWindow.getCurrentWebviewWindow().close();
   });
   startScreen();
+  // 主窗口聚焦已开着的投屏窗口时发来：上一轮会话可能已随引擎停机/崩溃失效
+  // （设备断开时 Rust 回收会话并断线，自动重连的那几次早用完了），靠它重建。
+  // 会话健在时 active 为真，直接忽略，不打断正在看的画面
+  window.__TAURI__.event.listen('screen-restart', () => {
+    if (active) return;
+    retries = 0;
+    startScreen();
+  });
   setInterval(() => {
     // 累计帧数显示：scrcpy 画面静止时不发帧，瞬时 fps 会归零造成「故障」误读
     if (active && configured) setChip(`已渲染 ${frameCount} 帧`);

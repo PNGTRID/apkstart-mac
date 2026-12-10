@@ -5,7 +5,8 @@
  * [INPUT]: ui/core/apk.js 的 parseApk（安装前取元数据）；js/launcher.js（网格/
  *          toast）；engine_status / engine_prepare / engine_start / launcher_launch；
  *          install-progress 事件（Rust 安装进度）；Tauri API（invoke/拖放/dialog）。
- * [OUTPUT]: openScreenWindow()/openSettingsWindow() 创建或聚焦对应窗口；
+ * [OUTPUT]: openScreenWindow()/openSettingsWindow() 创建或聚焦对应窗口；聚焦
+ *           已开着的投屏窗口时发 `screen-restart`（screen.js 消费，重建失效的会话）；
  *           installFiles() 拖入/选文件/argv 的统一安装入口（拖入即装，对齐上游）。
  * [BOUND]: 主窗口不做投屏画布与设置表单（screen.js / settings.js 专责）；
  *           手动启停引擎与诊断在设置页，主窗口只保留「准备」一键；
@@ -124,7 +125,12 @@ window.__TAURI__.event.listen('install-progress', (ev) => {
   else if (p.phase === 'install') t.update({ progress: null });
 });
 
-/** 网格/菜单启动：引擎 booted 直接启动；否则挂 pending 自动点火（复用 M4 流） */
+/** 可自动点火的引擎态：ready（没开过机）与 stopped（手动停止 / 空闲回收 / 异常退出之后） */
+const ignitable = (phase) => phase === 'ready' || phase === 'stopped';
+
+/** 启动请求，网格/菜单单击、--launch、深链接三个入口共用：引擎 booted 直接启动；
+ *  否则挂 pending 并立即点火。stopped 也在这里点——「点卡片自动开机」对已停机的
+ *  引擎同样成立；不交给轮询，引导中崩溃会落回 stopped，轮询点火会无限重拉 */
 async function launchFromGrid(pkg) {
   const s = await invoke('engine_status');
   if (s.phase === 'booted') {
@@ -133,7 +139,7 @@ async function launchFromGrid(pkg) {
   }
   pendingLaunchPkg = pkg;
   els.statusText.textContent = `等待引擎就绪，将自动启动 ${pkg}…`;
-  if (s.phase === 'ready') {
+  if (ignitable(s.phase)) {
     invoke('engine_start', { cold: false }).then(renderEngine).catch((e) => {
       els.statusText.textContent = `自动启动引擎失败：${e}`;
     });
@@ -205,7 +211,9 @@ function renderEngine(s) {
   }
   lastPhase = s.phase;
 
-  // --launch 流：引擎就绪自动点火，booted 后启动目标应用
+  // --launch 流：引擎就绪自动点火，booted 后启动目标应用。
+  // 轮询只在 ready 点火（运行时刚准备好时接着启动挂起的请求）；stopped 的点火只由
+  // launchFromGrid 做——引导中崩溃会落回 stopped，轮询点火会无限重拉
   if (pendingLaunchPkg && s.phase === 'ready') {
     invoke('engine_start', { cold: false }).then(renderEngine).catch(() => {});
   }
@@ -282,8 +290,11 @@ function openScreenWindow() {
     minHeight: 480,
   });
   win.once('tauri://error', async () => {
-    const existing = await WebviewWindow.fromLabel('screen-main');
+    // 标签已存在时创建会失败。取已有窗口只能用 getByLabel：打包进应用的接口没有 fromLabel
+    const existing = await WebviewWindow.getByLabel('screen-main');
     await existing?.setFocus();
+    // 已开着的窗口可能停在上一轮断掉的会话上（引擎停机/崩溃后没关窗）：通知它重建
+    await existing?.emit('screen-restart');
   });
 }
 
@@ -297,7 +308,7 @@ function openSettingsWindow() {
     resizable: false,
   });
   win.once('tauri://error', async () => {
-    const existing = await WebviewWindow.fromLabel('settings-main');
+    const existing = await WebviewWindow.getByLabel('settings-main');
     await existing?.setFocus();
   });
 }
@@ -305,8 +316,8 @@ function openSettingsWindow() {
 /* ===== 主窗口初始化 ===== */
 
 function initMainWindow() {
-  // 启动器：网格/搜索/右键/欢迎弹窗；启动回调带引擎自动点火
-  launcher = initLauncher({ onLaunch: launchFromGrid, onPick: pickApk });
+  // 启动器：网格/搜索/右键/欢迎弹窗；启动回调带引擎自动点火，设置回调给欢迎弹窗
+  launcher = initLauncher({ onLaunch: launchFromGrid, onPick: pickApk, onOpenSettings: openSettingsWindow });
 
   document.getElementById('btn-install-pick')?.addEventListener('click', pickApk);
   document.getElementById('btn-install-empty')?.addEventListener('click', pickApk);
@@ -329,20 +340,13 @@ function initMainWindow() {
     .then((on) => { if (on) openScreenWindow(); })
     .catch(() => {});
 
-  // `--launch <包名>`（.app 包装器双击入口）：引擎就绪后自动启动应用
+  // `--launch <包名>`（.app 包装器双击入口）与 deep-link（apkstart://launch/<包名>）：
+  // 与网格单击同走 launchFromGrid——只挂 pending 的话，引擎 stopped 态没人点火
   window.__TAURI__.core.invoke('apksys_argv_value', { name: '--launch' })
-    .then((pkg) => {
-      if (!pkg) return;
-      pendingLaunchPkg = pkg;
-      els.statusText.textContent = `已请求启动 ${pkg}：等待引擎就绪…`;
-    })
+    .then((pkg) => { if (pkg) launchFromGrid(pkg); })
     .catch(() => {});
 
-  // deep-link（apkstart://launch/<包名>）与 --launch 同流
-  window.__TAURI__.event.listen('launch-request', (ev) => {
-    pendingLaunchPkg = ev.payload;
-    els.statusText.textContent = `已请求启动 ${ev.payload}：等待引擎就绪…`;
-  });
+  window.__TAURI__.event.listen('launch-request', (ev) => { launchFromGrid(ev.payload); });
 }
 
 /* ===== 拖入即装：全窗覆盖层（dragDepth 防子元素抖动，上游同款） ===== */
