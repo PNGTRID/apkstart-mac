@@ -156,12 +156,16 @@
 }
 
 /* 空态引导 */
+/* display 只在非 hidden 态生效：无条件 display:flex 会骗过 DOM hidden 属性
+   （与投屏键盘同款坑，M8 二次实锤） */
 .empty {
-  display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
   padding: 48px 0;
+}
+.empty:not([hidden]) {
+  display: flex;
 }
 .empty-icon {
   font-size: 40px;
@@ -245,6 +249,36 @@
 .toast-ok { border-color: #34c75988; }
 .toast-error { border-color: var(--color-danger); }
 .toast-error .toast-title { color: var(--color-danger); }
+
+/* toast 进度条：数字填充 / busy 不确定态条纹（安装流） */
+.toast-bar {
+  margin-top: 6px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-chip-bg);
+  overflow: hidden;
+}
+.toast-fill {
+  height: 100%;
+  width: 0;
+  background: var(--color-primary);
+  transition: width 0.2s ease;
+}
+.toast-busy .toast-fill {
+  width: 40%;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--color-primary),
+    var(--color-primary) 8px,
+    var(--color-primary-hover) 8px,
+    var(--color-primary-hover) 16px
+  );
+  animation: toast-slide 1s linear infinite;
+}
+@keyframes toast-slide {
+  from { transform: translateX(-40%); }
+  to { transform: translateX(250%); }
+}
 
 /* 右键菜单 */
 .ctxmenu {
@@ -404,24 +438,7 @@
   line-height: 14px;
 }
 
-/* ===== 窗口模式隔离：screen/settings 窗口隐藏启动器元素（隐藏清单与 main.css 同责） ===== */
-body.screen-window #launcher-toolbar,
-body.screen-window #grid-wrap,
-body.screen-window #statusbar,
-body.screen-window #toast-wrap,
-body.screen-window #drop-overlay,
-body.screen-window #ctxmenu,
-body.screen-window #welcome-mask,
-body.settings-window #launcher-toolbar,
-body.settings-window #grid-wrap,
-body.settings-window #statusbar,
-body.settings-window #toast-wrap,
-body.settings-window #drop-overlay,
-body.settings-window #ctxmenu,
-body.settings-window #welcome-mask,
-body.settings-window .brand {
-  display: none;
-}
+/* ===== 窗口布局：三模板拆分后启动器元素只存在于 index.html，无需隐藏清单 ===== */
 
 /* 状态栏贴底：主窗口 body 纵向排布，页内容撑满后 footer 沉底 */
 body.main-window {

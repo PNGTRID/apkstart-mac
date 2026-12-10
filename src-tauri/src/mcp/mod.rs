@@ -6,7 +6,7 @@
  *          （launch_app）、layout.rs（token/审计/下载落盘路径）、util.rs
  *          （base64_encode）；rmcp StreamableHttpService + axum（tower 承载）。
  * [OUTPUT]: serve() 常驻任务（lib.rs setup 拉起）；McpState 供 UI 卡片命令
- *           查改权限级别与读 token；15 工具实现在 mcp/tools.rs（清单 =
+ *           查改权限级别与读 token；16 工具实现在 mcp/tools.rs（清单 =
  *           docs/03 §2 工具表）。
  * [BOUND]: 仅绑 127.0.0.1:7715；token 不进日志（审计只记工具名+参数摘要+结果）；
  *          设备操作全局串行（单队列）；长任务同步等待不做任务 id 轮询；
@@ -227,7 +227,7 @@ impl ServerHandler for ApkStartMcp {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        // 工具量 15 个，单页装得下，不分页（KISS）
+        // 工具量 16 个，单页装得下，不分页（KISS）
         let mut tools = self.tool_router.list_all();
         if self.mcp.level().await == PermLevel::A {
             tools.retain(|t| !B_TOOLS.contains(&t.name.as_ref()));

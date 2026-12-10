@@ -385,17 +385,17 @@ async fn mcp_test(apk: &str, package: &str) -> i32 {
         }
     };
 
-    // 1) 工具清单：15 个，A/B 分级
+    // 1) 工具清单：16 个，A/B 分级
     match peer.list_tools(None).await {
         Ok(r) => {
             let names: Vec<&str> = r.tools.iter().map(|t| t.name.as_ref()).collect();
             let want = [
                 "list_apps", "install_apk", "uninstall", "launch_app", "stop_app",
-                "screenshot", "runtime_status", "boot_runtime", "shutdown_runtime",
+                "screenshot", "get_clipboard", "runtime_status", "boot_runtime", "shutdown_runtime",
                 "push_file", "pull_file", "tap", "swipe", "type_text", "press_key",
             ];
             let missing: Vec<&str> = want.iter().filter(|w| !names.contains(w)).copied().collect();
-            step(missing.is_empty() && names.len() == 15, &format!("list_tools 15 工具（缺 {:?}）", missing));
+            step(missing.is_empty() && names.len() == 16, &format!("list_tools 16 工具（缺 {:?}）", missing));
         }
         Err(e) => {
             step(false, &format!("list_tools 失败: {e}"));

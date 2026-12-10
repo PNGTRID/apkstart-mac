@@ -1,5 +1,5 @@
 /**
- * [WHY]: MCP 15 工具实现体（清单与分级 = docs/03 §2 工具表）：A 级管理操作
+ * [WHY]: MCP 16 工具实现体（清单与分级 = docs/03 §2 工具表）：A 级管理操作
  *        11 个 + B 级输入控制 4 个，agent 闭环「装→启→看→点→确认」的执行面。
  * [INPUT]: mod.rs（ApkStartMcp/err/invalid/ok_json/audited/ensure_b/常量）、
  *          engine.rs（adb_raw/adb_bytes/wait_boot/mark_booted/status/stop）、
@@ -252,7 +252,7 @@ impl ApkStartMcp {
             // 装前先取包集合：装后 diff 出新装包名 upsert apps.json
             //（覆盖安装无新增则跳过，网格元数据维持 UI 安装时的版本）
             let before = package_set().await;
-            apps::install_core(&path.to_string_lossy()).await.map_err(err)?;
+            apps::install_core(&path.to_string_lossy(), None).await.map_err(err)?;
             let after = package_set().await;
             let fresh: Vec<String> = after.difference(&before).cloned().collect();
             if fresh.len() == 1 {
@@ -337,6 +337,15 @@ impl ApkStartMcp {
                 crate::util::base64_encode(&png),
                 "image/png",
             )]))
+        })
+        .await
+    }
+
+    #[tool(name = "get_clipboard", description = "读取本机（macOS）剪贴板文本。配合安卓内「复制链接」类操作：投屏会话开着时，安卓侧复制的内容会自动同步进本机剪贴板，用本工具取出")]
+    async fn get_clipboard(&self) -> Result<CallToolResult, ErrorData> {
+        audited(&self.mcp, "get_clipboard", "读本机剪贴板".into(), async move {
+            let text = crate::scrcpy::mac_get_clipboard().map_err(err)?;
+            ok_json(serde_json::json!({ "ok": true, "text": text, "len": text.len() }))
         })
         .await
     }

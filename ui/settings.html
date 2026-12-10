@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<!--
+  [WHY]: 独立设置窗口的唯一模板（拆单模板后不再靠 CSS 隐藏清单）：统一设置
+         + MCP 服务（端点/Token/权限）+ 运行时诊断（环境检查/日志/停止引擎）。
+  [INPUT]: 样式 css/main.css（body.settings-window 布局钩子）；行为 js/settings.js。
+  [OUTPUT]: 被 main.js openSettingsWindow() 与 Rust 托盘以 settings.html 创建。
+  [BOUND]: 诊断只探测不修复（doctor.rs 语义）；停止引擎对 booting/booted 可用；
+           GPU 与内存改动重启引擎后生效（set-note 说明）。
+  [PROTOCOL]: 页面结构变化时同步 ui/AGENTS.md 成员清单。
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>设置 - ApkStart</title>
+  <link rel="stylesheet" href="css/main.css">
+</head>
+<body class="settings-window">
+  <main class="page">
+    <section class="card settings-card" id="settings-card">
+      <!-- 运行时 -->
+      <p class="section-title">运行时</p>
+      <div class="set-line">
+        <span class="set-label">GPU 渲染模式</span>
+        <select id="set-gpu">
+          <option value="auto">自动（host，失败降级软件渲染）</option>
+          <option value="host">强制 host（性能优先）</option>
+          <option value="swiftshader">强制软件渲染（稳定性优先）</option>
+        </select>
+      </div>
+      <div class="set-line">
+        <span class="set-label">模拟器内存</span>
+        <select id="set-ram">
+          <option value="0">自动（3072 MB）</option>
+          <option value="2048">2048 MB</option>
+          <option value="3072">3072 MB</option>
+          <option value="4096">4096 MB</option>
+        </select>
+      </div>
+      <div class="set-line">
+        <span class="set-label">空闲自动关机（分钟，0 = 不回收）</span>
+        <input type="number" id="set-idle" min="0" max="720" step="1">
+      </div>
+      <label class="autostart-line"><input type="checkbox" id="set-share"> 启用共享目录同步（~/ApkStartShared ↔ 模拟器 sdcard/ApkStartShared）</label>
+      <p class="set-note">GPU 与内存改动重启引擎后生效；其余即时生效。</p>
+
+      <!-- MCP 服务 -->
+      <p class="set-group">MCP 服务（供 AI Agent 操控模拟器）</p>
+      <p class="mcp-endpoint" id="mcp-endpoint"></p>
+      <div class="btn-row">
+        <button class="btn" id="btn-mcp-token">复制 Token</button>
+      </div>
+      <label class="autostart-line"><input type="checkbox" id="set-mcp-b"> MCP 允许 AI 操控屏幕（B 级：点按 / 滑动 / 输入文字）</label>
+      <p class="engine-status" id="mcp-status"></p>
+
+      <!-- 通用 -->
+      <p class="set-group">通用</p>
+      <label class="autostart-line"><input type="checkbox" id="autostart-chk"> 开机自启</label>
+
+      <!-- 诊断 -->
+      <p class="set-group">诊断</p>
+      <ul class="probe-list" id="probe-list">
+        <li class="probe-line">环境检查中…</li>
+      </ul>
+      <div class="btn-row">
+        <button class="btn" id="btn-probe">检查环境</button>
+        <button class="btn" id="btn-log">查看日志</button>
+        <button class="btn btn-ghost" id="btn-engine-stop" disabled>停止引擎</button>
+      </div>
+      <pre class="engine-log" id="engine-log" hidden></pre>
+
+      <div class="btn-row">
+        <button class="btn btn-primary" id="btn-set-save">保存</button>
+      </div>
+      <p class="engine-status" id="set-status"></p>
+    </section>
+  </main>
+  <script type="module" src="js/settings.js"></script>
+</body>
+</html>

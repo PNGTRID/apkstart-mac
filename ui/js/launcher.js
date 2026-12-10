@@ -4,7 +4,8 @@
  * [INPUT]: app_list/app_record_launch/app_set_pinned/app_uninstall/app_clear_data/
  *          app_shortcut/app_reveal_apk 命令；settings_get/settings_set（欢迎弹窗开关）。
  * [OUTPUT]: initLauncher({ onLaunch }) —— main.js 注入启动回调（引擎点火/投屏联动）；
- *           返回 { refresh, setFilter, updateStats } 供 main.js 安装后刷新与状态栏计数。
+ *           返回 { refresh, setFilter, updateStats } 供 main.js 安装后刷新与状态栏计数；
+ *           toast() 支持 progress/sticky 并返回句柄（install-progress 安装流消费）。
  * [BOUND]: running 只认前台 resumed（Rust 层判定，15s 轮询节奏）；安装中状态由
  *          toast 承载不做 per-card 态；菜单确认用 window.confirm（KISS）；
  *          Ctrl/Cmd 组合键只实现 F 聚焦搜索。
@@ -12,31 +13,90 @@
  *             菜单项增删同步 docs/04 M7 对照表。
  */
 
-/* ===== toast（右下角；同文案 4s 去重，error 6s） ===== */
+/* ===== toast（右下角；同文案 4s 去重，error 6s；支持进度条与 sticky 安装流） ===== */
 
 const toastWrap = () => document.getElementById('toast-wrap');
 
-export function toast(title, type = 'info', body = '') {
+/**
+ * toast 工厂：opts = { progress, sticky }
+ *   progress: 0~100 显示进度条；null 显示不确定态条纹；缺省无进度条
+ *   sticky:   true 不自动消失，由 update()/remove() 控制生命周期
+ * 返回句柄 { update(patch), remove() }；update 合并补丁并按 type 重设 TTL。
+ */
+export function toast(title, type = 'info', body = '', opts = {}) {
   const wrap = toastWrap();
-  if (!wrap) return;
+  if (!wrap) return null;
   const key = `${title}|${body}`;
   // 去重：4s 内同文案只刷新不叠加
   for (const old of wrap.querySelectorAll('.toast')) {
     if (old.dataset.key === key) {
       old.dataset.deadline = String(Date.now() + 4000);
-      return;
+      return null;
     }
   }
   const el = document.createElement('div');
   el.className = `toast toast-${type}`;
   el.dataset.key = key;
-  el.innerHTML = `<p class="toast-title"></p>${body ? '<p class="toast-body"></p>' : ''}`;
-  el.querySelector('.toast-title').textContent = title;
-  if (body) el.querySelector('.toast-body').textContent = body;
+  const state = { title, type, body, progress: opts.progress, sticky: !!opts.sticky };
+
+  const render = () => {
+    el.className = `toast toast-${state.type}${state.progress === null ? ' toast-busy' : ''}`;
+    let bar = el.querySelector('.toast-bar');
+    if (typeof state.progress === 'number' || state.progress === null) {
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.className = 'toast-bar';
+        bar.innerHTML = '<div class="toast-fill"></div>';
+        el.appendChild(bar);
+      }
+      // null = 不确定态（CSS 条纹动画走 toast-busy），数字按百分比填充
+      bar.querySelector('.toast-fill').style.width = state.progress === null ? '' : `${Math.min(100, Math.max(0, state.progress))}%`;
+    } else if (bar) {
+      bar.remove();
+    }
+    let titleEl = el.querySelector('.toast-title');
+    if (!titleEl) {
+      titleEl = document.createElement('p');
+      titleEl.className = 'toast-title';
+      el.prepend(titleEl);
+    }
+    titleEl.textContent = state.title;
+    let bodyEl = el.querySelector('.toast-body');
+    if (state.body) {
+      if (!bodyEl) {
+        bodyEl = document.createElement('p');
+        bodyEl.className = 'toast-body';
+        titleEl.after(bodyEl);
+      }
+      bodyEl.textContent = state.body;
+    } else if (bodyEl) {
+      bodyEl.remove();
+    }
+  };
+  render();
+
+  let timer = null;
+  const armTtl = () => {
+    clearTimeout(timer);
+    if (state.sticky) return;
+    timer = setTimeout(() => el.remove(), state.type === 'error' ? 6000 : 3200);
+  };
+  armTtl();
+
   wrap.appendChild(el);
   while (wrap.children.length > 4) wrap.firstChild.remove();
-  const ttl = type === 'error' ? 6000 : 3200;
-  setTimeout(() => el.remove(), ttl);
+
+  return {
+    update(patch = {}) {
+      Object.assign(state, patch);
+      // 结果类补丁（ok/error/去 sticky）意味着流程终结，交还自动消失
+      if (patch.type) state.sticky = false;
+      el.dataset.key = `${state.title}|${state.body}`;
+      render();
+      armTtl();
+    },
+    remove: () => { clearTimeout(timer); el.remove(); },
+  };
 }
 
 /* ===== 时间相对化（卡片 meta 行） ===== */
@@ -169,7 +229,7 @@ async function maybeShowWelcome() {
     document.getElementById('welcome-tips').innerHTML = `
       <p>${n === 0 ? '把 APK 拖进窗口，或点右上角「安装 APK」即可安装' : '单击应用卡片即可运行，安卓会按需自动开机'}</p>
       <p>关窗只是退出那个应用，安卓环境会留着，下次点开更快</p>
-      <p>AI Agent 可经 MCP 操控模拟器（主窗口 MCP 卡查看）</p>`;
+      <p>AI Agent 可经 MCP 操控模拟器（设置页查看端点与 Token）</p>`;
     mask.hidden = false;
 
     const close = async () => {

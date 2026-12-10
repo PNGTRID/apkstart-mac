@@ -1,13 +1,13 @@
 <!DOCTYPE html>
 <!--
-  [WHY]: 唯一页面模板：主窗口 = 应用启动器（网格/搜索/安装/状态栏）；?screen=1
-         时由 js/screen.js 跑成投屏窗口（screen-card 显形）；?settings=1 时由
-         js/settings.js 跑成设置窗口（settings-card 显形）。
-  [INPUT]: 样式 css/main.css、行为 js/main.js（主窗口编排）+ js/launcher.js
-           （网格/菜单/欢迎弹窗）+ ui/core 解析链。
-  [OUTPUT]: 被 src-tauri/tauri.conf.json 的 build.frontendDist 引用为初始加载页。
+  [WHY]: 主窗口 = 应用启动器（网格/搜索/安装/状态栏），对齐上游「运行时隐形」：
+         工程界面收敛为三态引导卡（未部署引导/下载进度/失败重试），正常态整卡隐藏。
+  [INPUT]: 样式 css/main.css、css/launcher.css；行为 js/main.js（编排）+
+           js/launcher.js（网格/菜单/欢迎弹窗）+ ui/core 解析链。
+  [OUTPUT]: 被 src-tauri/tauri.conf.json 的 build.frontendDist 引用为初始加载页；
+           openScreenWindow/openSettingsWindow 分别创建 screen.html/settings.html。
   [BOUND]: 主窗口拖入/选文件 = 直接安装（对齐上游）；.apks/.xapk 拆分包按上游口径报错；
-           投屏与设置卡在主窗口隐藏（hidden 属性），screen/settings 卡在主窗口同理。
+           引擎手动启停与诊断移设置页，主窗口不做调试台。
   [PROTOCOL]: 页面结构变化时同步 ui/AGENTS.md 成员清单。
 -->
 <html lang="zh-CN">
@@ -18,14 +18,14 @@
   <link rel="stylesheet" href="css/main.css">
   <link rel="stylesheet" href="css/launcher.css">
 </head>
-<body>
+<body class="main-window">
   <main class="page">
     <header class="brand">
       <h1>ApkStart for Mac</h1>
       <button class="engine-badge" id="engine-badge" title="点击打开设置" hidden></button>
     </header>
 
-    <!-- 启动器工具栏：搜索 + 安装入口（screen/settings 窗口隐藏） -->
+    <!-- 启动器工具栏：搜索 + 安装入口 -->
     <section class="toolbar" id="launcher-toolbar">
       <div class="search-wrap">
         <input id="search" type="text" placeholder="搜索已安装应用" autocomplete="off">
@@ -46,96 +46,28 @@
 
     <p class="status" id="status" hidden></p>
 
-    <section class="card card-error" id="error-card" hidden>
-      <p class="error-title">解析失败</p>
-      <p class="error-message" id="error-message"></p>
-    </section>
-
-    <section class="card" id="runtime-card">
-      <p class="section-title">安卓运行时</p>
-      <ul class="probe-list" id="probe-list">
-        <li class="probe-line">环境检查中…</li>
-      </ul>
+    <!-- 三态引导卡：未部署引导 / 下载进度 / 失败重试；正常态整卡隐藏（状态栏承载文案） -->
+    <section class="card guide-card" id="guide-card" hidden>
+      <p class="guide-title" id="guide-title"></p>
+      <p class="guide-sub" id="guide-sub"></p>
       <div class="dl-wrap" id="dl-wrap" hidden>
         <div class="dl-bar"><div class="dl-fill" id="dl-fill"></div></div>
         <p class="dl-label" id="dl-label"></p>
       </div>
       <div class="btn-row">
-        <button class="btn" id="btn-probe">检查环境</button>
         <button class="btn btn-primary" id="btn-prepare">准备运行时</button>
-        <button class="btn btn-primary" id="btn-start" disabled>启动安卓</button>
-        <button class="btn" id="btn-stop" disabled>停止</button>
-        <button class="btn btn-primary" id="btn-screen" disabled>投屏</button>
-        <button class="btn btn-ghost" id="btn-log">日志</button>
       </div>
-      <p class="engine-status" id="engine-status"></p>
-      <pre class="engine-log" id="engine-log" hidden></pre>
-    </section>
-
-    <section class="card" id="mcp-card">
-      <p class="section-title">MCP 服务（供 AI Agent 操控模拟器）</p>
-      <p class="mcp-endpoint" id="mcp-endpoint"></p>
-      <div class="btn-row">
-        <button class="btn" id="btn-mcp-token">复制 Token</button>
-        <button class="btn" id="btn-mcp-settings">设置…</button>
-      </div>
-      <p class="engine-status" id="mcp-status"></p>
-    </section>
-
-    <section class="card screen-card" id="screen-card" hidden>
-      <div class="screen-head">
-        <p class="section-title">投屏</p>
-        <span class="chip" id="fps-chip">0 fps</span>
-        <button class="btn btn-ghost" id="btn-screen-stop">断开投屏</button>
-      </div>
-      <div class="screen-wrap">
-        <canvas id="screen" width="720" height="1280"></canvas>
-      </div>
-      <input id="kbd-capture" class="kbd-capture" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" tabindex="-1" aria-hidden="true">
-      <p class="screen-hint">鼠标点击/拖动 = 触摸，滚轮 = 滑动；Mac 键盘直接打字，本机输入法可用（拼音候选照常弹出），Del/Esc/Tab/方向键已映射</p>
-    </section>
-
-    <section class="card settings-card" id="settings-card" hidden>
-      <p class="section-title">设置</p>
-      <div class="set-line">
-        <span class="set-label">GPU 渲染模式</span>
-        <select id="set-gpu">
-          <option value="auto">自动（host，失败降级软件渲染）</option>
-          <option value="host">强制 host（性能优先）</option>
-          <option value="swiftshader">强制软件渲染（稳定性优先）</option>
-        </select>
-      </div>
-      <div class="set-line">
-        <span class="set-label">模拟器内存</span>
-        <select id="set-ram">
-          <option value="0">自动（3072 MB）</option>
-          <option value="2048">2048 MB</option>
-          <option value="3072">3072 MB</option>
-          <option value="4096">4096 MB</option>
-        </select>
-      </div>
-      <div class="set-line">
-        <span class="set-label">空闲自动关机（分钟，0 = 不回收）</span>
-        <input type="number" id="set-idle" min="0" max="720" step="1">
-      </div>
-      <label class="autostart-line"><input type="checkbox" id="set-share"> 启用共享目录同步（~/ApkStartShared ↔ 模拟器 sdcard/ApkStartShared）</label>
-      <label class="autostart-line"><input type="checkbox" id="set-mcp-b"> MCP 允许 AI 操控屏幕（B 级：点按 / 滑动 / 输入文字）</label>
-      <label class="autostart-line"><input type="checkbox" id="autostart-chk"> 开机自启</label>
-      <p class="set-note">GPU 与内存改动重启引擎后生效；其余即时生效。</p>
-      <div class="btn-row">
-        <button class="btn btn-primary" id="btn-set-save">保存</button>
-      </div>
-      <p class="engine-status" id="set-status"></p>
     </section>
   </main>
 
-  <!-- 底部状态栏（主窗口专属；screen/settings 模式 CSS 隐藏） -->
+  <!-- 底部状态栏：引擎文案 + 投屏快捷入口 -->
   <footer class="statusbar" id="statusbar">
     <span class="dot" id="status-dot"></span>
     <span id="status-text">正在检查运行时…</span>
     <span class="sb-right">
       <span id="status-device" hidden></span>
       <span id="status-stats">暂无应用</span>
+      <button class="btn btn-ghost btn-sm" id="btn-screen" disabled>投屏</button>
       <span class="sb-muted">Powered by RoutineMiku · Mac 版</span>
     </span>
   </footer>

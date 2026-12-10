@@ -146,6 +146,21 @@ async fn scrcpy_stop(
     scrcpy::stop(&state, label.as_deref()).await.map_err(|e| e.to_string())
 }
 
+/// 投屏窗 Cmd+V：本机剪贴板 → 安卓（setclip paste=1，server 自动按 KEYCODE_PASTE）
+#[tauri::command]
+async fn scrcpy_paste(
+    label: String,
+    state: tauri::State<'_, Arc<scrcpy::ScrcpyState>>,
+) -> Result<(), String> {
+    let text = scrcpy::mac_get_clipboard().map_err(|e| e.to_string())?;
+    if text.is_empty() {
+        return Err("本机剪贴板是空的".into());
+    }
+    scrcpy::inject_json(&state, &label, &serde_json::json!({ "t": "setclip", "text": text, "paste": true }))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn launcher_generate_wrapper(
     meta: launcher::WrapperMeta,
@@ -221,11 +236,15 @@ struct InstallMeta {
 }
 
 #[tauri::command]
-async fn app_install(path: String, meta: InstallMeta) -> Result<apps::AppEntry, String> {
+async fn app_install(
+    app: tauri::AppHandle,
+    path: String,
+    meta: InstallMeta,
+) -> Result<apps::AppEntry, String> {
     if meta.package.is_empty() {
         return Err("包名缺失（APK 解析失败？）".into());
     }
-    apps::install_core(&path).await.map_err(|e| e.to_string())?;
+    apps::install_core(&path, Some(&app)).await.map_err(|e| e.to_string())?;
     let icon_file = if meta.icon_png.is_empty() {
         String::new()
     } else {
@@ -336,7 +355,7 @@ fn app_reveal_apk(path: String) -> Result<(), String> {
     Ok(())
 }
 
-/// 统一设置读取（设置窗口 ?settings=1 消费）
+/// 统一设置读取（设置窗口 settings.html 消费）
 #[tauri::command]
 async fn settings_get(
     state: tauri::State<'_, Arc<settings::SettingsState>>,
@@ -453,6 +472,7 @@ pub fn run() -> Result<(), tauri::Error> {
             engine_log_tail,
             scrcpy_start,
             scrcpy_stop,
+            scrcpy_paste,
             mcp_info,
             mcp_copy_token,
             mcp_set_level,
@@ -536,7 +556,7 @@ pub fn run() -> Result<(), tauri::Error> {
                     let _ = w.set_focus();
                 }
             } else if event.id() == "open-settings" {
-                // 设置窗口：单例，已开则聚焦（?settings=1 复用同一 DOM，同 screen 模式）
+                // 设置窗口：单例，已开则聚焦（settings.html 独立模板）
                 if let Some(w) = app.get_webview_window("settings-main") {
                     let _ = w.show();
                     let _ = w.set_focus();
@@ -544,10 +564,10 @@ pub fn run() -> Result<(), tauri::Error> {
                     let _ = tauri::WebviewWindowBuilder::new(
                         app,
                         "settings-main",
-                        tauri::WebviewUrl::App("index.html?settings=1".into()),
+                        tauri::WebviewUrl::App("settings.html".into()),
                     )
                     .title("设置 - ApkStart")
-                    .inner_size(560.0, 560.0)
+                    .inner_size(560.0, 720.0)
                     .resizable(false)
                     .build();
                 }

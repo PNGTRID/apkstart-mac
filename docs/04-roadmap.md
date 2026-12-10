@@ -1,31 +1,61 @@
-# 路线图 M0-M6
+# 路线图 M0-M8
 
-> 顺序执行，每个里程碑完成后向用户汇报再继续。风险排序：M3 > M2 > M5 > 其余。
-> 全职口径总计约 4-5 周。
+> M0-M8 全部完成。M7、M8 是 M6 之后追加的两个里程碑。
+> 新需求先登记到「遗留待办清单」，再排期实现。
 
-## 进度总览（2026-11-18 更新）
+## 进度总览（2026-12-10 校订）
 
 | 里程碑 | 状态 |
 |---|---|
 | M0 脚手架 | ✅ 完成（CI 绿） |
 | M1 壳层移植 | ✅ 完成（抖音 365MB/47162 条目 parity PASS） |
-| M2 运行时引擎 | ✅ 完成（冷启 12s，adb 可用；本地快照存盘不可用见 engine.rs 注释） |
-| M3 投屏窗口层 | ✅ 完成（34fps 峰值、注入实证、多会话双路 PASS；黑屏三连根因已修；键盘文本注入含中文已修） |
-| M4 Mac 原生体验 | ✅ 完成（包装器/深链接/自启/文件关联/托盘 + 用户点验全过；共享目录同步见遗留清单） |
-| M5 MCP 服务端 | ✅ 完成（rmcp 3.11 + Streamable HTTP 7715 + token 鉴权 + 15 工具 A/B 分级 + 审计；`m2ctl mcp-test` 闭环自测 10/10 PASS；M6 已补输入 scrcpy 快路径） |
-| M6 打磨分发 | ✅ 完成（ad-hoc DMG + GitHub Release CI + Gatekeeper/x86 文案；深链接/文件关联打包实证；统一设置页 + 空闲看门狗 + sharer 双向同步 + MCP scrcpy 快路径 + 延迟采样；updater 待有账号后启） |
-| M7 启动器对齐 | ✅ 完成（对比上游后拍板：主窗口升级为应用启动器——apps.json 持久化 + 应用网格 + 拖入即装 + 搜索/徽章/状态栏/右键菜单/欢迎弹窗；设备清单自动补录使网格=设备真相） |
+| M2 运行时引擎 | ✅ 完成（冷启约 12 秒，adb 可用。本地快照存盘不可用，见 `engine.rs` 头注释。规划项的落地差异见 M2 节） |
+| M3 投屏窗口层 | ✅ 完成（34fps 峰值、注入实证、多会话双路 PASS。黑屏三连根因已修，键盘文本注入含中文已修） |
+| M4 Mac 原生体验 | ✅ 完成（包装器、深链接、自启、文件关联、托盘经用户点验。共享目录同步随 M6 落地） |
+| M5 MCP 服务端 | ✅ 完成（rmcp 3.11 + Streamable HTTP 7715 + token 鉴权 + 15 工具 A/B 分级 + 审计。M8 增至 16 工具） |
+| M6 打磨分发 | ✅ 完成（GitHub Release 流水线、Gatekeeper 与 x86 文案、统一设置页、空闲看门狗、sharer 双向同步、MCP scrcpy 快路径。签名未生效，见遗留清单 #1。updater 待有账号后启） |
+| M7 启动器对齐 | ✅ 完成（主窗口升级为应用启动器：apps.json 持久化、应用网格、拖入即装、搜索、徽章、状态栏、右键菜单、欢迎弹窗） |
+| M8 启动器精简 | ✅ 完成（三模板拆分、主窗口瘦身、安装进度反馈、剪贴板双向同步、MCP `get_clipboard`） |
+
+发布对应关系：v0.1.0（2026-11-18）对应 M7。
 
 ## 遗留待办清单
 
-> 跨里程碑零散项统一收敛于此；完成一项删一行。
+> 跨里程碑的零散项统一收敛于此。完成一项删一行。
 
-1. **MCP list_changed 实时通知**：A/B 切换现为「下次 list_tools 生效」（调用点即时拒绝已生效）；rmcp LocalSessionHandle 通知链路复杂度不成比例，暂缓
-2. **M6 重新打包发布**：tag `v0.1.0` 推送触发 release.yml（等用户明示推 tag）
-3. **M4/M7 用户点验**：sharer、设置窗口、投屏键盘（含本机输入法）、启动器网格/右键/欢迎弹窗均已实测；剩余手感项归用户日常使用反馈
-4. **M7 重新打包发布**：tag `v0.1.0` 推送触发 release.yml（等用户明示推 tag）
+### 发布
 
-## M0 脚手架## M0 脚手架（0.5 天）
+1. **发布包未签名**（[#1](https://github.com/PNGTRID/apkstart-mac/issues/1)）。`tauri.conf.json` 没有配置 `bundle.macOS.signingIdentity`，tauri-bundler 静默跳过签名。v0.1.0 的 `.app` 只有链接器裸签名，用户打开时被 Gatekeeper 判为「已损坏」。修复是在 `bundle.macOS` 下加 `"signingIdentity": "-"`，本地已验证签名校验通过、带 hardened runtime 能正常启动。现状与根因详见 [docs/02 §6](02-architecture.md#6-分发与签名)。
+
+### 待用户点验
+
+2. M8 的设置窗口布局。
+3. M8 的安装进度提示。触发方式是把 APK 拖进主窗口；MCP 安装不发进度事件。
+4. M4、M7 的操作手感，归日常使用反馈。
+
+### 读码发现的疑似缺陷
+
+> 2026-12-10 文档校订时读码发现，均未运行复现，待确认。
+
+5. **右键「关闭应用」必然失败**。`launcher.js` 调用 `app_stop`，Rust 侧没有注册这个命令。
+6. **网格图标不显示**。`app_list` 从不填充 `icon_abs_path`，前端拿不到图标路径，只显示首字母占位。`tauri.conf.json` 的 asset scope 是 `$APPDATA/icons/*`，图标实际落在 `apkstart-mac/icons/`，两处路径对不上。
+7. **引擎 `stopped` 态下点应用卡片不开机**。自动点火只在 `ready` 态触发。手动停止、空闲自动关机或模拟器异常退出之后，要重启应用才能再次开机。状态栏文案却写「单击应用卡片会自动开机」。
+8. **欢迎弹窗的「打开设置」只关闭弹窗**，不打开设置窗口。
+
+### 规划过、未实现
+
+> 未排期。做不做由用户拍板。
+
+9. 复用本机 Android Studio SDK（[docs/01 §6](01-research-apkstart.md#6-轻量化结论)，README 决策 4）。
+10. 运行时镜像源测速选优。现为 `dl.google.com` 单源。
+11. Intel Mac 与 x86_64 镜像。运行时与镜像固定 arm64。
+12. Rust 侧 ffmpeg 软解降级。触发条件是「WebCodecs 不达标」，未发生。
+13. Android freeform 多窗口，一应用一窗。现为单实例单 AVD，一个投屏窗口。
+14. `.xapk`、`.apks` 拆分包安装。现已在解析阶段报错。
+15. MCP `list_changed` 实时通知。A/B 切换现在是「下次 `tools/list` 生效」，调用点即时拒绝已生效。rmcp `LocalSessionHandle` 的通知链路复杂度不成比例，暂缓。
+16. MCP token 重置命令与可配置端口。端口现在是常量 7715。
+
+## M0 脚手架（0.5 天）
 
 - clone 上游到 `upstream/`（只读参考：不改、不提交、写进 .gitignore）
 - Tauri 2 init（Rust + 静态 UI）、目录骨架、CI（lint + build）
@@ -41,6 +71,8 @@
 
 验收：解析真实 APK 与上游结果一致（拿同一个 APK 两边对比）。
 
+落地差异：实际移植的是 zip / axml / arsc / pkgname / apk，另加 buf / inflate / apksys 三个基建文件。png.js、store.js 没有移植，图标转换与清单持久化改由 Rust 模块承担。
+
 ## M2 运行时引擎（3-5 天）
 
 - Rust engine：emulator 进程托管、HVF 探测、AVD/快照、/data 建盘（参考上游自造 ext4 逻辑：4KB block + FBE + SELinux 标签）
@@ -48,6 +80,12 @@
 - arm64-v8a / x86_64 镜像选择逻辑
 
 验收：headless 冷启动进安卓桌面，adb 连通；命中快照启动 ≤ 上游量级。
+
+落地差异：
+
+- `/data` 建盘没做。emulator 首启用镜像自带的 `userdata.img` 生成数据盘。
+- 源测速与 SDK 复用检测没做。运行时固定从 `dl.google.com` 下载到自有目录。
+- 镜像只落了 arm64-v8a，x86_64 没做。
 
 ## M3 投屏窗口层（1-2 周，风险大头）
 
@@ -58,6 +96,12 @@
 验收：≥30fps、输入体感 <100ms、多窗互不干扰。
 不达标降级路径：Rust 侧软解（ffmpeg）再上屏。
 
+落地差异：
+
+- freeform 多窗没做。验收里的「多窗」实测为多会话双路并发。
+- 窗口尺寸按窗口记忆，不分应用。
+- ffmpeg 降级没做。WebCodecs 达标，降级条件未触发。
+
 ## M4 Mac 原生体验（2-3 天）
 
 - .app 包装器生成器 + ICNS 转换（桌面图标）
@@ -67,12 +111,20 @@
 
 验收：装 APK 出桌面图标，双击直达独立窗口；Spotlight 搜应用名可直达。
 
+落地差异：
+
+- 开机自启经 tauri-plugin-autostart 的 LaunchAgent 实现，没用 SMAppService。
+- `.xapk`、`.apks` 已声明文件关联，但只有单个 `.apk` 能安装。
+- 投屏窗口全局一个，所有应用共用。
+
 ## M5 MCP 服务端（2-3 天）
 
 - rmcp + Streamable HTTP + 127.0.0.1 + token 鉴权
 - 15 工具按 A/B 分级，设置页降级开关，审计日志
 
-验收：见 03 文档 §6——agent 零人工干预完成「装 → 启 → 看 → 点 → 确认」闭环。
+验收：见 [docs/03 §6](03-mcp-design.md#6-验收)。Agent 零人工干预完成「装 → 启 → 看 → 点 → 确认」闭环。
+
+落地差异：M8 增加 `get_clipboard`，工具总数变为 16。
 
 ## M6 打磨分发（2-3 天）
 
@@ -84,6 +136,11 @@
 
 验收：另一台干净 Mac 下载 DMG → Gatekeeper 放行 → 首启下载运行时跑通；深链接 / 文件关联在打包产物上实证生效。
 
+落地差异：
+
+- ad-hoc 签名没有生效，见遗留清单 #1。
+- x86-only 应用在安装前直接拦截，不只是警告。
+
 ## M7 启动器对齐（P0+P1+P2，2026-11-18 完成）
 
 - 对比上游截图与源码后拍板：主窗口从解析壳升级为应用启动器（上游 15 设置分组 / 网格 / 欢迎弹窗的 Mac 对齐版）
@@ -94,3 +151,31 @@
 - 明确不做：APK 备份副本、按键映射（游戏向）、软件更新提示（无账号）
 
 验收：拖入 APK 即装出卡片、单击自动开机启动、MCP 与 UI 安装清单一致、右键七项全通。
+
+落地差异：自动点火只在引擎 `ready` 态触发，`stopped` 态不触发（遗留清单 #7）。右键「关闭应用」缺 Rust 命令（遗留清单 #5）。网格图标不显示（遗留清单 #6）。
+
+## M8 启动器精简（2026-11-18 完成）
+
+> 起因：用户反馈「上游安装/启动页面好使，我们太复杂」+ 投屏窗口浮出 MCP 卡
+> （CSS 隐藏清单第二次翻车：launcher.css 与 main.css 各管一半清单，mcp-card 两边都没藏）。
+
+- **三模板拆分**（根治类）：index.html（启动器）/ settings.html（设置+MCP+诊断）/
+  screen.html（投屏）各一 html，窗口只含自己的元素；两份「display:none 隐藏清单」
+  全废，body class 只留布局钩子；screen/settings.js 自启动（不再经 main.js 分流）
+- **主窗口瘦身**（对齐上游「运行时隐形」）：runtime-card 六按钮调试台 → 三态引导卡
+  （未部署引导/下载进度/失败重试；正常态整卡隐藏，状态栏承载文案）；「启动安卓」
+  删（自动点火覆盖）；「检查环境/日志/停止」迁设置页；「投屏」缩为状态栏小按钮；
+  pid/phase 调试文案删
+- **设置页扩充**：MCP 服务卡（端点/Token/权限）+ 诊断区（probe 清单/日志/停止引擎）
+- **安装进度反馈**：install_core 拆 push+pm install（apps.rs），push 阶段流式解析
+  adb `[NN%]` 行发 install-progress 事件（≥1% 节流）；toast 升级（进度条/不确定态
+  条纹/sticky 句柄/多文件 (n/m) 序号）；MCP 调用传 None 不发事件
+- **剪贴板双向同步**（用户痛点追加项）：control socket 拆读写半 + 剪贴板泵——
+  安卓复制（clipboard_autosync 推送）→ pbcopy 进本机剪贴板；投屏窗 Cmd/Ctrl+V →
+  pbpaste → SET_CLIPBOARD(paste=1) server 自动粘贴；last 缓存防回环；零新依赖
+  （macOS 自带 pbcopy/pbpaste，纯文本）；实测 type_text 中文链路 pbpaste 同步成功
+- 托盘设置窗口 URL 改 settings.html；窗口高度 560→720（诊断区占位）
+
+验收：clippy -D warnings + cargo build + geb-lint + node --check 全绿；运行时点验归用户。
+
+点验记录：主窗口、投屏窗口、MCP 闭环（`launch_app` → `screenshot`）、剪贴板同步已实测通过。设置窗口布局与安装进度提示待用户点验（遗留清单 #2、#3）。

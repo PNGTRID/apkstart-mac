@@ -1,5 +1,5 @@
 /**
- * [WHY]: 独立投屏窗口的逻辑（index.html?screen=1）：WS 收 H.264 AnnexB →
+ * [WHY]: 独立投屏窗口（screen.html）的逻辑：WS 收 H.264 AnnexB →
  *        WebCodecs 解码 → canvas 渲染；鼠标/滚轮/键盘注入（可打印字符与
  *        中文走 INJECT_TEXT，导航键走 keycode）；窗口行为（尺寸记忆 /
  *        F11 全屏 / 关窗停会话）。
@@ -10,6 +10,8 @@
  * [BOUND]: 键盘经隐形输入框（#kbd-capture）接管：本机输入法可正常组合中文
  *          （候选期按键归 IME），英文逐键、组合文本整串经 INJECT_TEXT 下发；
  *          特殊键映射 Del/Esc/Tab/方向键，Ctrl/Cmd 组合不下发（留给本机快捷键）；
+ *          例外 = Cmd/Ctrl+V：本机剪贴板经 scrcpy_paste 下发安卓（paste=1）；
+ *          安卓侧复制由 Rust 剪贴板泵自动同步进本机剪贴板（pbcopy，投屏开着才通）；
  *          单窗单会话；Safari 若拒 AnnexB 解码，降级方案见 memory；
  *          点击响应采样为体感近似（帧到达口径），非硬件级延迟量测。
  * [PROTOCOL]: Rust 帧格式或 control JSON 字段变化必须同步本文件。
@@ -256,6 +258,13 @@ function bindKeys() {
     if (els.card.hidden) return;
     // 本机输入法组合期间（选候选/翻页）按键归 IME：不注不拦
     if (e.isComposing || e.keyCode === 229) return;
+    // Cmd/Ctrl+V：本机剪贴板 → 安卓（setclip paste=1 由 server 粘贴）；
+    // 阻止默认行为防 kbd-capture 输入框吃进本机文本
+    if ((e.metaKey || e.ctrlKey) && e.code === 'KeyV') {
+      e.preventDefault();
+      tauri.core.invoke('scrcpy_paste', { label: SESSION_LABEL }).catch(() => {});
+      return;
+    }
     // 特殊键映射（Enter/Backspace/方向键/Tab…）；preventDefault 兼防
     // Tab 把焦点踢出隐形输入框。可打印字符不再走 keydown 直通——由
     // 隐形输入框的 input 事件统一发出（本机 IME 才能正常组合中文）
@@ -379,11 +388,9 @@ async function startScreen() {
   };
 }
 
-export function initScreenWindow() {
+/** 页面入口：screen.html 唯一消费者（三模板拆分后不再经 main.js 分流） */
+function initScreenWindow() {
   const tauri = window.__TAURI__;
-  // screen-card 的 hidden 属性必须归位：screen-window 的 CSS display:block
-  // 只让画面"看着"可见，keydown 门控读的是 DOM 状态（M6 实测：不归位则键盘全灭）
-  els.card.hidden = false;
   bindClose();
   bindPointer();
   bindKeys();
@@ -400,3 +407,5 @@ export function initScreenWindow() {
     if (active && configured) setChip(`已渲染 ${frameCount} 帧`);
   }, 1000);
 }
+
+initScreenWindow();

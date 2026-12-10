@@ -1,18 +1,23 @@
 /**
  * [WHY]: M3 投屏桥：scrcpy-server（设备端）→ adb reverse → Rust 剥协议头
  *        → 本机 WebSocket → webview WebCodecs；输入反向走同一条 WS。
- * [INPUT]: layout.rs（jar 路径）、engine::adb、ws::WsConn、tokio、serde_json。
- * [OUTPUT]: scrcpy_start/scrcpy_stop 命令（lib.rs 注册）；ScrcpyInfo 给前端
- *           连 ws://127.0.0.1:{ws_port}；inject_text/has_session 供 MCP
- *           type_text 与 screen.js 文本输入共用。
+ * [INPUT]: layout.rs（jar 路径）、engine::adb、ws::WsConn、tokio、serde_json；
+ *          /usr/bin/pbcopy|pbpaste（剪贴板双向，系统自带零依赖）。
+ * [OUTPUT]: scrcpy_start/scrcpy_stop/scrcpy_paste 命令（lib.rs 注册）；
+ *           ScrcpyInfo 给前端连 ws://127.0.0.1:{ws_port}；inject_text/has_session
+ *           供 MCP type_text 与 screen.js 文本输入共用；
+ *           mac_get_clipboard 供 scrcpy_paste 读本机剪贴板。
  * [BOUND]: 协议按 v2.4 实测锚定——video 握手 64B 设备名 + 4B ASCII codec +
  *          u32 w/h；帧 = [u64 pts][u32 len][AnnexB]；control 消息布局取自
  *          v2.4 ControlMessageReader（TOUCH 31B / SCROLL 20B / KEYCODE 13B /
- *          INJECT_TEXT [type u8][len u32][utf-8] / SET_CLIPBOARD 含 sequence）；
+ *          INJECT_TEXT [type u8][len u32][utf-8] / SET_CLIPBOARD [9][seq u64]
+ *          [paste u8][len u32][utf-8]）；device→client 消息
+ *          CLIPBOARD(0)=[len u32][utf-8] / ACK_CLIP(1)=[seq u64] 由剪贴板泵
+ *          消费（clipboard_autosync=true），未知类型即断（防流错位）；
  *          文本注入按 ASCII/非 ASCII 分流（见 encode_text_frames）。
  *          只支持单客户端单路流；音频不接（audio=false）；多窗属 M3 后段；
  *          起会话前有设备就绪门控（wait_device_online）：没设备立即友好报错，
- *          offline（引导中/停机残影）等待至多 20s。
+ *          offline（引导中/停机残影）等待至多 20s；剪贴板只走纯文本。
  * [PROTOCOL]: 升级 scrcpy 版本必须重跑探针（/tmp 探针脚本思路见 memory），
  *             握手与 control 布局以实测为准，不信文档记忆。
  */
@@ -55,7 +60,9 @@ pub struct ScrcpyState {
 
 struct Session {
     adb_shell: tokio::process::Child,
-    control: Arc<Mutex<tokio::net::TcpStream>>,
+    /// control 写半（读半归剪贴板泵：device→client 的 clipboard 推送必须有人
+    /// 消费，否则 TCP 缓冲塞满会阻塞 server 控制线程拖死全部注入）
+    control: Arc<Mutex<tokio::net::tcp::OwnedWriteHalf>>,
     reverse_spec: String,
     device_jar: String,
     stop_tx: watch::Sender<bool>,
@@ -303,9 +310,127 @@ fn build_control(v: &serde_json::Value) -> Option<Vec<u8>> {
             let text = v.get("text")?.as_str()?;
             b.extend_from_slice(&encode_text_frames(text));
         }
+        // 本机剪贴板 → 安卓（paste=1 时 server 自动按 KEYCODE_PASTE，Cmd+V 链路）
+        "setclip" => {
+            let text = v.get("text")?.as_str()?;
+            let paste = v.get("paste").and_then(|p| p.as_bool()).unwrap_or(true);
+            b.push(9u8);
+            b.extend_from_slice(&0u64.to_be_bytes()); // sequence=0 不请求 ack
+            b.push(u8::from(paste));
+            b.extend_from_slice(&(text.len() as u32).to_be_bytes());
+            b.extend_from_slice(text.as_bytes());
+        }
         _ => return None,
     }
     Some(b)
+}
+
+/* ===== 剪贴板双向同步（安卓复制 → 本机 pbcopy；Cmd+V → setclip paste） ===== */
+
+/// control 读半的 device 消息解析：TYPE_CLIPBOARD(0)=[len u32][utf8]、
+/// TYPE_ACK_CLIP(1)=[sequence u64]（setclip 用 sequence=0 也可能收到 ack）。
+/// 未知类型视为协议错位，退出泵防止流错位放大。
+async fn clipboard_pump(
+    r: &mut tokio::net::tcp::OwnedReadHalf,
+    stop_rx: &mut watch::Receiver<bool>,
+) {
+    // 上一条已同步内容：跳过重复推送，同时天然防 setclip 引起的回环
+    // （Mac→安卓 set 后 server 回推同文本，比对相同即丢弃）
+    let mut last = String::new();
+    loop {
+        tokio::select! {
+            _ = stop_rx.changed() => break,
+            msg = read_device_msg(r) => {
+                match msg {
+                    DeviceMsg::Clipboard(text) => {
+                        if text.is_empty() || text == last {
+                            continue;
+                        }
+                        last = text.clone();
+                        if mac_set_clipboard(&text) {
+                            tracing::info!(len = text.len(), "安卓剪贴板已同步到本机");
+                        } else {
+                            tracing::warn!("pbcopy 写本机剪贴板失败");
+                        }
+                    }
+                    DeviceMsg::Ack => {}
+                    DeviceMsg::Eof => {
+                        tracing::info!("control 读向结束，剪贴板泵退出");
+                        break;
+                    }
+                    DeviceMsg::Bad(reason) => {
+                        tracing::warn!("剪贴板消息解析失败，泵退出: {reason}");
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+enum DeviceMsg {
+    Clipboard(String),
+    Ack,
+    Eof,
+    Bad(String),
+}
+
+async fn read_device_msg(r: &mut tokio::net::tcp::OwnedReadHalf) -> DeviceMsg {
+    let mut t = [0u8; 1];
+    if r.read_exact(&mut t).await.is_err() {
+        return DeviceMsg::Eof;
+    }
+    match t[0] {
+        0 => {
+            let mut lb = [0u8; 4];
+            if r.read_exact(&mut lb).await.is_err() {
+                return DeviceMsg::Eof;
+            }
+            let len = u32::from_be_bytes(lb) as usize;
+            // 上限 1MB：文本剪贴板合理上界，超出视为协议错位
+            if len == 0 || len > 1024 * 1024 {
+                return DeviceMsg::Bad(format!("clipboard 长度异常: {len}"));
+            }
+            let mut buf = vec![0u8; len];
+            if r.read_exact(&mut buf).await.is_err() {
+                return DeviceMsg::Eof;
+            }
+            DeviceMsg::Clipboard(String::from_utf8_lossy(&buf).into_owned())
+        }
+        1 => {
+            let mut sb = [0u8; 8];
+            if r.read_exact(&mut sb).await.is_err() {
+                return DeviceMsg::Eof;
+            }
+            DeviceMsg::Ack
+        }
+        other => DeviceMsg::Bad(format!("未知 device 消息类型 {other}")),
+    }
+}
+
+/// 本机剪贴板写入（macOS 自带 pbcopy，零依赖；文本剪贴板场景够用）
+fn mac_set_clipboard(text: &str) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = match Command::new("/usr/bin/pbcopy").stdin(Stdio::piped()).spawn() {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    if let Some(mut si) = child.stdin.take() {
+        if si.write_all(text.as_bytes()).is_err() {
+            return false;
+        }
+    }
+    child.wait().map(|s| s.success()).unwrap_or(false)
+}
+
+/// 本机剪贴板读取（pbpaste；scrcpy_paste 命令消费）
+pub fn mac_get_clipboard() -> Result<String, AppError> {
+    use std::process::Command;
+    let out = Command::new("/usr/bin/pbpaste")
+        .output()
+        .map_err(|e| AppError::Engine(format!("pbpaste 执行失败: {e}")))?;
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// 设备就绪探测：adb devices 里 emulator-NNNN 且 state=device 才算可用。
@@ -381,10 +506,12 @@ pub async fn start(state: &ScrcpyState, label: &str) -> Result<ScrcpyInfo, AppEr
 
     adb_args(&["reverse", &format!("localabstract:{sock_name}"), &format!("tcp:{dev_port}")]).await?;
 
-    // spawn server：参数与探针一致（audio=false 单 socket 对）
+    // spawn server：参数与探针一致（audio=false 单 socket 对）；
+    // clipboard_autosync 显式开启（默认值防上游变化）：安卓剪贴板变化主动推 control 读向
     let server_cmd = format!(
         "CLASSPATH={device_jar} app_process / com.genymobile.scrcpy.Server {SERVER_VERSION} \
-         scid={scid_hex} log_level=info max_size=1280 video_bit_rate=8000000 max_fps=60 send_frame_meta=true audio=false"
+         scid={scid_hex} log_level=info max_size=1280 video_bit_rate=8000000 max_fps=60 send_frame_meta=true audio=false \
+         clipboard_autosync=true"
     );
     let mut adb_shell = tokio::process::Command::new(layout::adb_path())
         .args(["shell", &server_cmd])
@@ -404,6 +531,9 @@ pub async fn start(state: &ScrcpyState, label: &str) -> Result<ScrcpyInfo, AppEr
     let (mut video, control) = accept_pair(&dev_listener).await?;
     let (codec, width, height) = read_video_meta(&mut video).await?;
     let (stop_tx, _stop_rx) = watch::channel(false);
+    // 读写拆半：注入方持写半，剪贴板泵独占读半（device→client 消息必须有人读，
+    // 塞满 TCP 缓冲会阻塞 server 控制线程）
+    let (mut control_read, control_write) = control.into_split();
 
     let info = ScrcpyInfo {
         label: label.to_string(),
@@ -414,12 +544,18 @@ pub async fn start(state: &ScrcpyState, label: &str) -> Result<ScrcpyInfo, AppEr
     };
     let session = Session {
         adb_shell,
-        control: Arc::new(Mutex::new(control)),
+        control: Arc::new(Mutex::new(control_write)),
         reverse_spec: format!("localabstract:{sock_name}"),
         device_jar,
         stop_tx,
         info,
     };
+
+    // 剪贴板泵：安卓复制 → server 推 CLIPBOARD 消息 → pbcopy 进本机剪贴板
+    let mut clip_stop = session.stop_tx.subscribe();
+    tokio::spawn(async move {
+        clipboard_pump(&mut control_read, &mut clip_stop).await;
+    });
 
     // WS 写半边共享给 video 泵；读半边归 accept 循环（tokio Mutex 跨 await
     // 会互相饿死，读写必须拆 fd：tokio::io::split 拆分读写半）

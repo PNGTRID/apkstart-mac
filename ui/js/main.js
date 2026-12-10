@@ -1,22 +1,19 @@
 /**
- * [WHY]: 页面入口分流：主窗口 = 应用启动器（launcher.js 网格）+ 运行时控制 +
- *        MCP 卡片；?screen=1 / ?settings=1 的独立窗口分别由 screen.js /
- *        settings.js 接管。
- * [INPUT]: ui/core/apk.js 的 parseApk（安装前取元数据）；js/launcher.js（网格）、
- *          js/screen.js、js/settings.js；Tauri API（invoke/拖放/dialog/窗口）。
+ * [WHY]: 主窗口（index.html）编排：启动器网格 + 三态运行时引导卡（对齐上游
+ *        「运行时隐形」——工程 UI 只在未部署/下载/失败时浮现）+ 拖入即装。
+ *        投屏与设置是独立窗口（screen.html / settings.html）。
+ * [INPUT]: ui/core/apk.js 的 parseApk（安装前取元数据）；js/launcher.js（网格/
+ *          toast）；engine_status / engine_prepare / engine_start / launcher_launch；
+ *          install-progress 事件（Rust 安装进度）；Tauri API（invoke/拖放/dialog）。
  * [OUTPUT]: openScreenWindow()/openSettingsWindow() 创建或聚焦对应窗口；
  *           installFiles() 拖入/选文件/argv 的统一安装入口（拖入即装，对齐上游）。
- * [BOUND]: 主窗口不做投屏画布（screen.js 专责）；安装失败 toast 反馈不断流程；
+ * [BOUND]: 主窗口不做投屏画布与设置表单（screen.js / settings.js 专责）；
+ *           手动启停引擎与诊断在设置页，主窗口只保留「准备」一键；
  *           深链接/--launch 的 pendingLaunch 流保留（引擎自动点火后启动应用并开投屏）。
  * [PROTOCOL]: 新增交互组件时同步 ui/AGENTS.md 与 index.html 结构。
  */
 import { parseApk } from '../core/apk.js';
-import { initScreenWindow } from './screen.js';
-import { initSettingsWindow } from './settings.js';
 import { initLauncher, toast } from './launcher.js';
-
-const SCREEN_ONLY = new URLSearchParams(location.search).get('screen') === '1';
-const SETTINGS_ONLY = new URLSearchParams(location.search).get('settings') === '1';
 
 const invoke = window.__TAURI__.core.invoke;
 const flog = (m) => invoke('frontend_log', { message: m }).catch(() => {});
@@ -28,30 +25,43 @@ const els = {
   errorCard: document.getElementById('error-card'),
   status: document.getElementById('status'),
   engineBadge: document.getElementById('engine-badge'),
-  search: document.getElementById('search'),
   statusDot: document.getElementById('status-dot'),
   statusText: document.getElementById('status-text'),
   statusDevice: document.getElementById('status-device'),
   emptyHint: document.getElementById('empty-hint'),
   dropOverlay: document.getElementById('drop-overlay'),
+  guideCard: document.getElementById('guide-card'),
+  guideTitle: document.getElementById('guide-title'),
+  guideSub: document.getElementById('guide-sub'),
+  dlWrap: document.getElementById('dl-wrap'),
+  dlFill: document.getElementById('dl-fill'),
+  dlLabel: document.getElementById('dl-label'),
+  btnPrepare: document.getElementById('btn-prepare'),
+  btnScreen: document.getElementById('btn-screen'),
 };
 
 let installing = false;
 let launcher = null;
 
+/* 安装进行中的 toast 句柄表：install-progress 事件按 path 分发刷新 */
+const installToasts = new Map();
+
 /** 统一安装入口：解析 → x86 拦截 → app_install → 刷网格（拖入/选文件/argv 共用） */
-async function installOne(path) {
+async function installOne(path, idx = 1, total = 1) {
   if (installing) {
     toast('已有安装任务在进行', 'info');
     return;
   }
   installing = true;
   const name = path.split('/').pop();
-  toast(`正在安装 ${name}`, 'info');
+  const seq = total > 1 ? `（${idx}/${total}）` : '';
+  // sticky 进度 toast：从「传输中」百分比到结果，同一条内演进不叠加
+  const t = toast(`${seq}正在安装 ${name}`, 'info', '', { progress: null, sticky: true });
+  installToasts.set(path, t);
   try {
     const meta = await parseApk(path);
     if (meta.abis.length > 0 && !meta.abis.includes('arm64-v8a')) {
-      toast(`无法安装 ${name}`, 'error', '此应用仅含 x86 原生库，Apple Silicon 版不支持运行');
+      t.update({ title: `${seq}无法安装 ${name}`, type: 'error', body: '此应用仅含 x86 原生库，Apple Silicon 版不支持运行' });
       return;
     }
     await invoke('app_install', {
@@ -72,11 +82,12 @@ async function installOne(path) {
         sourcePath: path,
       },
     });
-    toast(`「${meta.label}」已安装`, 'ok');
+    t.update({ title: `${seq}「${meta.label}」已安装`, type: 'ok' });
     launcher?.refresh();
   } catch (e) {
-    toast(`安装失败：${name}`, 'error', String(e?.message ?? e));
+    t.update({ title: `${seq}安装失败：${name}`, type: 'error', body: String(e?.message ?? e) });
   } finally {
+    installToasts.delete(path);
     installing = false;
   }
 }
@@ -87,8 +98,8 @@ async function installFiles(paths) {
     toast('只能拖入 .apk 文件', 'error');
     return;
   }
-  for (const p of apks) {
-    await installOne(p);
+  for (let i = 0; i < apks.length; i += 1) {
+    await installOne(apks[i], i + 1, apks.length); // eslint-disable-line no-await-in-loop
   }
 }
 
@@ -104,6 +115,15 @@ async function pickApk() {
   }
 }
 
+/* 安装进度事件：push 带百分比，pm 安装阶段转不确定态 */
+window.__TAURI__.event.listen('install-progress', (ev) => {
+  const p = ev.payload || {};
+  const t = installToasts.get(p.path);
+  if (!t) return;
+  if (p.phase === 'push') t.update({ progress: typeof p.percent === 'number' ? p.percent : 0 });
+  else if (p.phase === 'install') t.update({ progress: null });
+});
+
 /** 网格/菜单启动：引擎 booted 直接启动；否则挂 pending 自动点火（复用 M4 流） */
 async function launchFromGrid(pkg) {
   const s = await invoke('engine_status');
@@ -112,10 +132,10 @@ async function launchFromGrid(pkg) {
     return;
   }
   pendingLaunchPkg = pkg;
-  rt.engineStatus.textContent = `等待引擎就绪，将自动启动 ${pkg}…`;
+  els.statusText.textContent = `等待引擎就绪，将自动启动 ${pkg}…`;
   if (s.phase === 'ready') {
     invoke('engine_start', { cold: false }).then(renderEngine).catch((e) => {
-      rt.engineStatus.textContent = `自动启动引擎失败：${e}`;
+      els.statusText.textContent = `自动启动引擎失败：${e}`;
     });
   }
 }
@@ -124,52 +144,22 @@ async function fireLaunch(pkg) {
   try {
     await invoke('launcher_launch', { package: pkg });
     await invoke('app_record_launch', { package: pkg }).catch(() => {});
-    rt.engineStatus.textContent = `已启动 ${pkg}`;
     launcher?.refresh();
     openScreenWindow();
   } catch (e) {
-    rt.engineStatus.textContent = `启动 ${pkg} 失败：${e}`;
+    els.statusText.textContent = `启动 ${pkg} 失败：${e}`;
   }
 }
 
-/* ===== 主窗口：运行时控制（原 M2 接线，徽章/状态栏顺带更新） ===== */
+/* ===== 主窗口：三态运行时引导卡（未部署 / 下载中 / 失败；正常态隐藏） ===== */
 
-const rt = {
-  probeList: document.getElementById('probe-list'),
-  dlWrap: document.getElementById('dl-wrap'),
-  dlFill: document.getElementById('dl-fill'),
-  dlLabel: document.getElementById('dl-label'),
-  btnProbe: document.getElementById('btn-probe'),
-  btnPrepare: document.getElementById('btn-prepare'),
-  btnStart: document.getElementById('btn-start'),
-  btnStop: document.getElementById('btn-stop'),
-  btnScreen: document.getElementById('btn-screen'),
-  btnLog: document.getElementById('btn-log'),
-  engineStatus: document.getElementById('engine-status'),
-  engineLog: document.getElementById('engine-log'),
-};
-
-function renderProbe(probe) {
-  rt.probeList.innerHTML = probe.summary
-    .map((l) => `<li class="probe-line ${l.ok ? 'probe-line-ok' : 'probe-line-bad'}">${l.ok ? '✓' : '✗'} ${l.text}</li>`)
-    .join('');
-  const ready = probe.platform_tools_ready && probe.emulator_ready && probe.sysimg_ready;
-  rt.btnPrepare.textContent = ready ? '重新准备' : '准备运行时';
-}
-
-async function doProbe() {
-  try {
-    renderProbe(await invoke('doctor_probe'));
-  } catch (e) {
-    rt.probeList.innerHTML = `<li class="probe-line probe-line-bad">环境检查失败：${e}</li>`;
-  }
-}
+let preparing = false; // engine_prepare 进行中的本地态（引擎侧无此 phase）
 
 function onDlProgress(ev) {
   const p = ev.payload;
-  rt.dlWrap.hidden = false;
-  rt.dlFill.style.width = `${Math.min(100, (p.downloaded * 100) / Math.max(1, p.total)).toFixed(1)}%`;
-  rt.dlLabel.textContent = `${p.pkg}：${(p.downloaded / 1e6).toFixed(0)} / ${(p.total / 1e6).toFixed(0)} MB（${p.phase}）`;
+  els.dlWrap.hidden = false;
+  els.dlFill.style.width = `${Math.min(100, (p.downloaded * 100) / Math.max(1, p.total)).toFixed(1)}%`;
+  els.dlLabel.textContent = `${p.pkg}：${(p.downloaded / 1e6).toFixed(0)} / ${(p.total / 1e6).toFixed(0)} MB（${p.phase}）`;
 }
 
 /** 引擎状态五态映射（标题栏徽章 + 底部状态栏 + 空态提示共用） */
@@ -187,12 +177,8 @@ function engineView(phase) {
 let lastPhase = '';
 
 function renderEngine(s) {
-  const text = s.error ? `${s.note} ${s.error}` : s.note;
-  rt.engineStatus.textContent = `状态：${s.phase}${text ? ` — ${text}` : ''}${s.pid ? `（pid ${s.pid}）` : ''}`;
-  rt.btnStart.disabled = s.phase !== 'ready';
-  rt.btnStop.disabled = s.phase !== 'booting' && s.phase !== 'booted';
-  rt.btnScreen.disabled = s.phase !== 'booting' && s.phase !== 'booted';
-  if (s.phase === 'booted') rt.dlWrap.hidden = true;
+  // 引导卡三态：not_prepared / preparing / 失败重试浮出，其余隐藏
+  renderGuide(s);
 
   // 标题栏徽章 + 底部状态栏（M7）
   const v = engineView(s.phase);
@@ -209,6 +195,9 @@ function renderEngine(s) {
     els.statusDevice.hidden = s.phase !== 'booted';
     els.statusDevice.textContent = s.phase === 'booted' ? 'emulator-5554' : '';
   }
+  if (els.btnScreen) {
+    els.btnScreen.disabled = s.phase !== 'booting' && s.phase !== 'booted';
+  }
   // 空态提示跟随引擎态（launcher 只管渲染，文案语义在编排层）
   if (v.hint && lastPhase !== s.phase) {
     const hint = document.getElementById('empty-hint');
@@ -218,11 +207,55 @@ function renderEngine(s) {
 
   // --launch 流：引擎就绪自动点火，booted 后启动目标应用
   if (pendingLaunchPkg && s.phase === 'ready') {
-    invoke('engine_start', { cold: false }).then(renderEngine).catch((e) => {
-      rt.engineStatus.textContent = `自动启动引擎失败：${e}`;
-    });
+    invoke('engine_start', { cold: false }).then(renderEngine).catch(() => {});
   }
   if (pendingLaunchPkg && s.phase === 'booted') firePendingLaunch();
+}
+
+function renderGuide(s) {
+  // preparing 本地态优先：覆盖 not_prepared/ready 的展示，直到 prepare 返回
+  if (preparing) return;
+  if (s.phase === 'not_prepared') {
+    els.guideCard.hidden = false;
+    els.guideTitle.textContent = '安卓运行时未部署';
+    els.guideSub.textContent = '一键下载模拟器与系统镜像（约 2.2 GB，支持断点续传），只需一次';
+    els.btnPrepare.textContent = '准备运行时';
+    els.btnPrepare.hidden = false;
+    els.dlWrap.hidden = true;
+    els.guideCard.classList.remove('guide-error');
+  } else if (s.phase === 'ready' && s.error) {
+    els.guideCard.hidden = false;
+    els.guideTitle.textContent = '准备或启动出现问题';
+    els.guideSub.textContent = String(s.error);
+    els.btnPrepare.textContent = '重试';
+    els.btnPrepare.hidden = false;
+    els.dlWrap.hidden = true;
+    els.guideCard.classList.add('guide-error');
+  } else {
+    els.guideCard.hidden = true;
+    els.dlWrap.hidden = true;
+  }
+}
+
+async function doPrepare() {
+  els.btnPrepare.hidden = true;
+  els.guideCard.classList.remove('guide-error');
+  els.guideCard.hidden = false;
+  els.guideTitle.textContent = '正在准备运行时…';
+  els.guideSub.textContent = '网络慢时可以中断，重新点「准备运行时」会续传';
+  preparing = true;
+  try {
+    await invoke('engine_prepare');
+  } catch (e) {
+    els.guideTitle.textContent = '准备失败';
+    els.guideSub.textContent = String(e);
+    els.btnPrepare.textContent = '重试';
+    els.btnPrepare.hidden = false;
+    els.guideCard.classList.add('guide-error');
+  } finally {
+    preparing = false;
+    try { renderEngine(await invoke('engine_status')); } catch (_) { /* 状态读取失败下次轮询恢复 */ }
+  }
 }
 
 /** --launch / 深链接 / 网格共用的启动落点 */
@@ -239,7 +272,7 @@ function openScreenWindow() {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem('screen-win-size') ?? 'null'); } catch (_) { /* 脏数据当无 */ }
   const win = new WebviewWindow('screen-main', {
-    url: 'index.html?screen=1',
+    url: 'screen.html',
     title: '投屏 - ApkStart',
     width: saved?.w ?? 480,
     height: saved?.h ?? 854,
@@ -257,10 +290,10 @@ function openScreenWindow() {
 function openSettingsWindow() {
   const { WebviewWindow } = window.__TAURI__.webviewWindow;
   const win = new WebviewWindow('settings-main', {
-    url: 'index.html?settings=1',
+    url: 'settings.html',
     title: '设置 - ApkStart',
     width: 560,
-    height: 620,
+    height: 720,
     resizable: false,
   });
   win.once('tauri://error', async () => {
@@ -278,45 +311,10 @@ function initMainWindow() {
   document.getElementById('btn-install-pick')?.addEventListener('click', pickApk);
   document.getElementById('btn-install-empty')?.addEventListener('click', pickApk);
   els.engineBadge?.addEventListener('click', openSettingsWindow);
+  els.btnPrepare?.addEventListener('click', doPrepare);
+  els.btnScreen?.addEventListener('click', openScreenWindow);
 
-  rt.btnProbe.addEventListener('click', doProbe);
-  rt.btnPrepare.addEventListener('click', async () => {
-    rt.btnPrepare.disabled = true;
-    rt.engineStatus.textContent = '准备运行时中…（下载约 2.2 GB，可在网络慢时中断重续）';
-    try {
-      await invoke('engine_prepare');
-      rt.engineStatus.textContent = '运行时就绪';
-    } catch (e) {
-      rt.engineStatus.textContent = `准备失败：${e}`;
-    } finally {
-      rt.btnPrepare.disabled = false;
-      await doProbe();
-    }
-  });
-  rt.btnStart.addEventListener('click', async () => {
-    try {
-      renderEngine(await invoke('engine_start', { cold: false }));
-    } catch (e) {
-      rt.engineStatus.textContent = `启动失败：${e}`;
-    }
-  });
-  rt.btnStop.addEventListener('click', async () => {
-    try {
-      renderEngine(await invoke('engine_stop'));
-    } catch (e) {
-      rt.engineStatus.textContent = `停止失败：${e}`;
-    }
-  });
-  rt.btnScreen.addEventListener('click', openScreenWindow);
-  rt.btnLog.addEventListener('click', async () => {
-    rt.engineLog.hidden = !rt.engineLog.hidden;
-    if (!rt.engineLog.hidden) {
-      rt.engineLog.textContent = await invoke('engine_log_tail');
-      rt.engineLog.scrollTop = rt.engineLog.scrollHeight;
-    }
-  });
   window.__TAURI__.event.listen('dl-progress', onDlProgress);
-  doProbe();
   setInterval(async () => {
     try { renderEngine(await invoke('engine_status')); } catch (_) { /* 未挂载时忽略 */ }
   }, 1500);
@@ -336,45 +334,15 @@ function initMainWindow() {
     .then((pkg) => {
       if (!pkg) return;
       pendingLaunchPkg = pkg;
-      rt.engineStatus.textContent = `已请求启动 ${pkg}：等待引擎就绪…`;
+      els.statusText.textContent = `已请求启动 ${pkg}：等待引擎就绪…`;
     })
     .catch(() => {});
 
   // deep-link（apkstart://launch/<包名>）与 --launch 同流
   window.__TAURI__.event.listen('launch-request', (ev) => {
     pendingLaunchPkg = ev.payload;
-    rt.engineStatus.textContent = `已请求启动 ${ev.payload}：等待引擎就绪…`;
+    els.statusText.textContent = `已请求启动 ${ev.payload}：等待引擎就绪…`;
   });
-
-  initMcpUi();
-}
-
-/* ===== 主窗口：MCP 卡片 ===== */
-
-function initMcpUi() {
-  const endpoint = document.getElementById('mcp-endpoint');
-  const status = document.getElementById('mcp-status');
-  const btnToken = document.getElementById('btn-mcp-token');
-  const btnSettings = document.getElementById('btn-mcp-settings');
-  if (!endpoint || !status || !btnToken) return;
-  invoke('mcp_info')
-    .then((info) => {
-      endpoint.textContent = info.endpoint;
-      status.textContent = `服务运行中：仅本机可达，当前权限 ${info.level === 'b' ? 'B（含输入控制）' : 'A（仅管理操作）'}，设置页可切换`;
-    })
-    .catch((e) => {
-      status.textContent = `服务状态获取失败：${e}`;
-    });
-  btnToken.addEventListener('click', async () => {
-    try {
-      await invoke('mcp_copy_token');
-      btnToken.textContent = '已复制 ✓';
-      setTimeout(() => { btnToken.textContent = '复制 Token'; }, 2000);
-    } catch (e) {
-      status.textContent = `复制失败：${e}`;
-    }
-  });
-  btnSettings?.addEventListener('click', openSettingsWindow);
 }
 
 /* ===== 拖入即装：全窗覆盖层（dragDepth 防子元素抖动，上游同款） ===== */
@@ -405,17 +373,8 @@ window.addEventListener('error', (e) => {
 });
 
 try {
-  if (SCREEN_ONLY) {
-    document.body.classList.add('screen-window');
-    initScreenWindow();
-  } else if (SETTINGS_ONLY) {
-    document.body.classList.add('settings-window');
-    initSettingsWindow();
-  } else {
-    document.body.classList.add('main-window');
-    initDragInstall();
-    initMainWindow();
-  }
+  initDragInstall();
+  initMainWindow();
 } catch (e) {
   invoke('frontend_log', { message: `init: ${e?.message ?? e}` }).catch(() => {});
 }

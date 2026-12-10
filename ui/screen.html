@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<!--
+  [WHY]: 独立投屏窗口的唯一模板（拆单模板后不再靠 CSS 隐藏清单），
+         由 js/screen.js 驱动：WS 收 H.264 → WebCodecs → canvas。
+  [INPUT]: 样式 css/main.css（body.screen-window 布局钩子：深底/铺满/画布等比）。
+  [OUTPUT]: 被 main.js openScreenWindow() 与 Rust 托盘以 screen.html 创建。
+  [BOUND]: 本页只含投屏卡与隐形输入框；引擎未启动时由 screen.js 报错重连兜底；
+           操作提示（.screen-hint）按既有口径隐藏保持画面纯净。
+  [PROTOCOL]: 页面结构变化时同步 ui/AGENTS.md 成员清单。
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>投屏 - ApkStart</title>
+  <link rel="stylesheet" href="css/main.css">
+</head>
+<body class="screen-window">
+  <main class="page">
+    <section class="card screen-card" id="screen-card">
+      <div class="screen-head">
+        <p class="section-title">投屏</p>
+        <span class="chip" id="fps-chip">连接中…</span>
+        <button class="btn btn-ghost" id="btn-screen-stop">断开投屏</button>
+      </div>
+      <div class="screen-wrap">
+        <canvas id="screen" width="720" height="1280"></canvas>
+      </div>
+      <input id="kbd-capture" class="kbd-capture" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" tabindex="-1" aria-hidden="true">
+      <p class="screen-hint">鼠标点击/拖动 = 触摸，滚轮 = 滑动；Mac 键盘直接打字，本机输入法可用（拼音候选照常弹出），Del/Esc/Tab/方向键已映射</p>
+    </section>
+  </main>
+  <script type="module" src="js/screen.js"></script>
+</body>
+</html>
