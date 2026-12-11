@@ -13,19 +13,15 @@
 | M3 投屏窗口层 | ✅ 完成（34fps 峰值、注入实证、多会话双路 PASS。黑屏三连根因已修，键盘文本注入含中文已修） |
 | M4 Mac 原生体验 | ✅ 完成（包装器、深链接、自启、文件关联、托盘经用户点验。共享目录同步随 M6 落地） |
 | M5 MCP 服务端 | ✅ 完成（rmcp 3.11 + Streamable HTTP 7715 + token 鉴权 + 15 工具 A/B 分级 + 审计。M8 增至 16 工具） |
-| M6 打磨分发 | ✅ 完成（GitHub Release 流水线、ad-hoc 签名、Gatekeeper 与 x86 文案、统一设置页、空闲看门狗、sharer 双向同步、MCP scrcpy 快路径。ad-hoc 签名 v0.1.1 起生效，v0.1.0 漏配，见遗留清单 #1；updater 待有账号后启） |
+| M6 打磨分发 | ✅ 完成（GitHub Release 流水线、ad-hoc 签名、Gatekeeper 与 x86 文案、统一设置页、空闲看门狗、sharer 双向同步、MCP scrcpy 快路径。ad-hoc 签名 v0.1.1 起生效，v0.1.0 漏配，见 [#1](https://github.com/PNGTRID/apkstart-mac/issues/1)；updater 待有账号后启） |
 | M7 启动器对齐 | ✅ 完成（主窗口升级为应用启动器：apps.json 持久化、应用网格、拖入即装、搜索、徽章、状态栏、右键菜单、欢迎弹窗） |
 | M8 启动器精简 | ✅ 完成（三模板拆分、主窗口瘦身、安装进度反馈、剪贴板双向同步、MCP `get_clipboard`） |
 
-发布对应关系：v0.1.0（2026-11-18）对应 M7。
+发布对应关系：v0.1.0（2026-11-18）对应 M7；v0.1.1（2026-12-11）对应 M8 之后的 `62d3ef9`，含签名修复与 M3、M7 的六处缺陷修复。
 
 ## 遗留待办清单
 
 > 跨里程碑的零散项统一收敛于此。完成一项删一行。
-
-### 发布
-
-1. **v0.1.1 待发版**（[#1](https://github.com/PNGTRID/apkstart-mac/issues/1)）。版本内容三块：签名修复、M7 的三处启动器缺陷、M3 的三处投屏缺陷，后两块的清单见各里程碑的「落地差异」。签名修复已落盘，本地打包验收通过：`codesign --verify --deep --strict` 通过，flags 为 `adhoc,runtime`。v0.1.0 的发布包仍然未签名，在 v0.1.1 发出之前，新下载的用户会继续遇到「已损坏」。发版后回复 issue 报告者并关闭 issue。根因见 [docs/02 §6](02-architecture.md#6-分发与签名)。
 
 ### 待用户点验
 
@@ -136,7 +132,7 @@
 
 落地差异：
 
-- ad-hoc 签名在 v0.1.0 没有生效：漏配 `signingIdentity`，打包器静默跳过签名。v0.1.1 起生效，见遗留清单 #1。
+- ad-hoc 签名在 v0.1.0 没有生效：漏配 `signingIdentity`，打包器静默跳过签名。v0.1.1 起生效，见 [#1](https://github.com/PNGTRID/apkstart-mac/issues/1)。
 - x86-only 应用在安装前直接拦截，不只是警告。
 
 ## M7 启动器对齐（P0+P1+P2，2026-11-18 完成）
