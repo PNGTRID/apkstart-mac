@@ -239,12 +239,19 @@ struct InstallMeta {
 #[tauri::command]
 async fn app_install(
     app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<EngineState>>,
+    settings: tauri::State<'_, Arc<settings::SettingsState>>,
     path: String,
     meta: InstallMeta,
 ) -> Result<apps::AppEntry, String> {
     if meta.package.is_empty() {
         return Err("包名缺失（APK 解析失败？）".into());
     }
+    // 安装前确保引擎已开机（待开机直接 adb push 会报 no devices）
+    let s = settings.inner().get().await;
+    engine::ensure_booted(state.inner(), &s)
+        .await
+        .map_err(|e| e.to_string())?;
     apps::install_core(&path, Some(&app)).await.map_err(|e| e.to_string())?;
     let icon_file = if meta.icon_png.is_empty() {
         String::new()

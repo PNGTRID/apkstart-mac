@@ -251,6 +251,9 @@ impl ApkStartMcp {
                 }
                 p
             };
+            // 安装前确保引擎已开机（待开机直接 adb push 会报 no devices）
+            let s = self.settings.get().await;
+            engine::ensure_booted(&self.engine, &s).await.map_err(err)?;
             // 装前先取包集合：装后 diff 出新装包名 upsert apps.json
             //（覆盖安装无新增则跳过，网格元数据维持 UI 安装时的版本）
             let before = package_set().await;

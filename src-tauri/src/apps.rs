@@ -453,8 +453,8 @@ pub fn translate_install_err(e: AppError) -> AppError {
         Some("此应用仅含 x86 / x86_64 原生库，本机为 Apple Silicon（arm64-v8a），明确不支持运行")
     } else if msg.contains("INVALID_APK") || msg.contains("INSTALL_PARSE_FAILED") {
         Some("APK 文件损坏或不是有效的安装包")
-    } else if msg.contains("INSUFFICIENT_STORAGE") {
-        Some("设备存储空间不足，请清理后重试")
+    } else if msg.contains("INSUFFICIENT_STORAGE") || msg.contains("not enough space") {
+        Some("设备存储空间不足（大应用安装需约两倍包体积的空余），请清理后重试")
     } else if msg.contains("VERSION_DOWNGRADE") {
         Some("设备上已安装更高版本，无法降级安装")
     } else {

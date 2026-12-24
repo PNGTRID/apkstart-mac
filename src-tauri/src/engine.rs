@@ -112,6 +112,10 @@ pub fn components_ready() -> bool {
 /// userdata.img 生成 userdata-qemu.img，无需预建磁盘（上游自造 ext4 建盘
 /// 是 Windows 无 SDK 工具链下的产物，Mac 版走标准镜像体系，见 docs/02 §5）。
 /// ram_mb 来自设置页（0=自动 3072），改动后需重启引擎生效（AVD config 重写）。
+/// 数据分区 32G：qcow2 稀疏增长、实际占用按用量；6G 装不下大游戏
+/// （push 中转一份 + 安装一份，2GB 级 APK 直接报 not enough space，
+/// 2026-12-24 真机复现）。注意改此值只对新建 AVD 生效，已有
+/// userdata-qemu.img 需删 AVD 数据重建或 qemu-img resize 扩容。
 pub async fn ensure_avd(ram_mb: u32) -> Result<(), AppError> {
     let home = layout::avd_home();
     let avd_dir = home.join(format!("{AVD_NAME}.avd"));
@@ -138,7 +142,7 @@ pub async fn ensure_avd(ram_mb: u32) -> Result<(), AppError> {
          hw.audioInput=no\n\
          hw.camera.back=none\n\
          hw.camera.front=none\n\
-         disk.dataPartition.size=6G\n"
+         disk.dataPartition.size=32G\n"
     );
     tokio::fs::write(avd_dir.join("config.ini"), config).await.map_err(AppError::Io)?;
     let sidecar = format!(
@@ -171,6 +175,60 @@ pub async fn wait_boot(timeout: Duration) -> Result<(), AppError> {
             }
         }
         tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+}
+
+/// ensure_booted 的纯决策：由引擎阶段决定动作（抽纯函数便于单测，
+/// 进程/引导副作用留在 ensure_booted 本体）
+#[derive(Debug, PartialEq)]
+enum BootAction {
+    /// 已引导完成，直接复用
+    Reuse,
+    /// 待开机/已停止：先开机再等引导
+    StartAndWait,
+    /// 引导中：只等引导
+    WaitOnly,
+    /// 运行时未准备：报错
+    NotPrepared,
+}
+
+fn boot_action(phase: &Phase) -> BootAction {
+    match phase {
+        Phase::Booted => BootAction::Reuse,
+        Phase::Ready | Phase::Stopped => BootAction::StartAndWait,
+        Phase::Booting => BootAction::WaitOnly,
+        Phase::NotPrepared => BootAction::NotPrepared,
+    }
+}
+
+/// 确保引擎已引导完成（adb 可用）：booted 直接复用；ready/stopped 自动
+/// 开机并等引导；booting 只等引导。安装等设备操作的前置——此前安装入口
+/// 未做此检查，待开机状态直接 adb push 报 no devices/emulators found。
+pub async fn ensure_booted(
+    state: &Arc<EngineState>,
+    settings: &AppSettings,
+) -> Result<(), AppError> {
+    match boot_action(&status(state).await.phase) {
+        BootAction::Reuse => return Ok(()),
+        BootAction::NotPrepared => {
+            return Err(AppError::MissingComponent(
+                "运行时未准备（先在主窗口准备运行时）".into(),
+            ));
+        }
+        BootAction::StartAndWait => {
+            start(state, false, settings).await?;
+        }
+        BootAction::WaitOnly => {}
+    }
+    match wait_boot(Duration::from_secs(480)).await {
+        Ok(()) => {
+            mark_booted(state).await;
+            Ok(())
+        }
+        Err(e) => {
+            mark_boot_failed(state, &e.to_string()).await;
+            Err(e)
+        }
     }
 }
 
@@ -526,4 +584,22 @@ pub fn quit_sync(_state: &EngineState) {
     let _ = std::process::Command::new(layout::adb_path())
         .args(["shell", "emu", "kill"])
         .output();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{boot_action, BootAction, Phase};
+
+    #[test]
+    fn boot_action_covers_all_phases() {
+        // 已引导完成：直接复用，不重复开机
+        assert_eq!(boot_action(&Phase::Booted), BootAction::Reuse);
+        // 待开机 / 已停止：自动开机再等引导（2026-12-24 安装失败缺陷的修复点）
+        assert_eq!(boot_action(&Phase::Ready), BootAction::StartAndWait);
+        assert_eq!(boot_action(&Phase::Stopped), BootAction::StartAndWait);
+        // 引导中：只等引导，不重复拉起进程
+        assert_eq!(boot_action(&Phase::Booting), BootAction::WaitOnly);
+        // 运行时未准备：报错，不尝试开机
+        assert_eq!(boot_action(&Phase::NotPrepared), BootAction::NotPrepared);
+    }
 }
